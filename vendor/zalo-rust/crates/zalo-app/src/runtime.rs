@@ -29631,50 +29631,31 @@ async fn handle_authenticated_cmd(
                         .trim()
                         .to_string();
                     let current = crate::state::current_app_version();
-                    let asset = json
-                        .get("assets")
-                        .and_then(|v| v.as_array())
-                        .and_then(|arr| {
-                            arr.iter()
-                                .find(|a| {
-                                    a.get("name")
-                                        .and_then(|n| n.as_str())
-                                        .is_some_and(|n| n.ends_with(".zip") && n.contains("macOS"))
-                                })
-                                .or_else(|| {
-                                    arr.iter().find(|a| {
-                                        a.get("name")
-                                            .and_then(|n| n.as_str())
-                                            .is_some_and(|n| n.ends_with(".zip"))
-                                    })
-                                })
-                        });
+                    let asset = crate::updater::select_release_asset(
+                        &json, std::env::consts::OS, std::env::consts::ARCH,
+                    );
                     st.latest_tag = Some(tag.clone());
                     if is_newer_semver(&tag, current) {
                         if let Some(a) = asset {
-                            let download_url = a
-                                .get("browser_download_url")
-                                .and_then(|v| v.as_str())
-                                .filter(|u| !u.trim().is_empty())
-                                .or_else(|| a.get("url").and_then(|v| v.as_str()))
+                            let download_url = crate::updater::download_url(a)
                                 .unwrap_or("")
                                 .to_string();
                             let name = a
                                 .get("name")
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("AloChat-macOS.zip")
+                                .unwrap_or_default()
                                 .to_string();
                             if !download_url.is_empty() {
                                 st.asset_api_url = Some(download_url);
                                 st.asset_name = Some(name);
                                 st.status_text = format!(
-                                    "Có bản mới {tag} (hiện tại v{current}). Bấm Tải & Cài đặt để cập nhật."
+                                    "Có bản mới {tag} (hiện tại v{current}). Bấm nút cập nhật để tải gói cài đặt."
                                 );
                             } else {
-                                st.status_text = format!("Có bản mới {tag}, nhưng chưa có tệp .zip.");
+                                st.status_text = format!("Có bản mới {tag}, nhưng chưa có đường dẫn tải hợp lệ.");
                             }
                         } else {
-                            st.status_text = format!("Có bản mới {tag}, nhưng chưa đính kèm tệp .zip.");
+                            st.status_text = format!("Có bản mới {tag}, nhưng chưa có gói phù hợp với {} ({}).", std::env::consts::OS, std::env::consts::ARCH);
                         }
                     } else if tag.is_empty() {
                         st.status_text = "Chưa có bản phát hành (Release) công khai nào trên GitHub.".to_string();
@@ -29811,10 +29792,32 @@ async fn handle_authenticated_cmd(
                     }
                     std::process::exit(0);
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(windows)]
                 {
                     st.downloading = false;
-                    st.status_text = format!("Đã tải {} bytes ({asset_name}). Hãy giải nén thủ công.", bytes.len());
+                    match crate::updater::save_windows_update(&std::env::temp_dir(), &asset_name, &bytes) {
+                        Ok(path) => {
+                            let instruction = if asset_name.to_ascii_lowercase().ends_with(".exe") {
+                                "Đóng AloChat rồi chạy bộ cài để cập nhật."
+                            } else {
+                                "Đóng AloChat rồi giải nén gói cập nhật vào thư mục ứng dụng."
+                            };
+                            st.status_text = format!("Đã lưu {}. {instruction}", path.display());
+                            if let Some(directory) = path.parent()
+                                && let Err(error) = open::that(directory)
+                            {
+                                tracing::warn!(%error, "Cannot open Windows update folder");
+                            }
+                        }
+                        Err(error) => st.status_text = format!("Không lưu được bản cập nhật: {error}"),
+                    }
+                    let _ = tx_clone.send(AppEvent::AppUpdateStatus(st));
+                    ctx_clone.request_repaint();
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
+                {
+                    st.downloading = false;
+                    st.status_text = "Chưa hỗ trợ cài cập nhật trên hệ điều hành này.".to_string();
                     let _ = tx_clone.send(AppEvent::AppUpdateStatus(st));
                     ctx_clone.request_repaint();
                 }
@@ -42166,11 +42169,29 @@ fn check_due_reminders_pass(
     audio: &AudioEngine,
     emit: &(dyn Fn(AppEvent) + Send + Sync),
 ) {
+    check_due_reminders_pass_with_notifier(db, media_cache, settings, hide_locked,
+        hidden_chats_locked, audio, emit, platform::notification_permission(),
+        &platform::submit_reminder_notification);
+}
+
+// Inject the native boundary so ledger tests neither show real notifications nor
+// depend on the workstation's notification permission/COM registration.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn check_due_reminders_pass_with_notifier(
+    db: &ZaloDb,
+    media_cache: &MediaCache,
+    settings: &AppSettings,
+    hide_locked: bool,
+    hidden_chats_locked: bool,
+    audio: &AudioEngine,
+    emit: &(dyn Fn(AppEvent) + Send + Sync),
+    permission: platform::NotificationPermission,
+    submit: &dyn Fn(&str, &str, &str, i32, &str, &str) -> bool,
+) {
     process_reminder_receipts(db);
     let now_ms = Utc::now().timestamp_millis();
     if hide_locked || !settings.notifications_enabled
         || settings.is_in_dnd_window(chrono::Local::now().hour() as u8) { return; }
-    let permission = platform::notification_permission();
     if matches!(permission, platform::NotificationPermission::Denied | platform::NotificationPermission::Loading
         | platform::NotificationPermission::NotDetermined) { return; }
     let Some(mut ledger) = load_reminder_ledger(db) else {
@@ -42204,7 +42225,7 @@ fn check_due_reminders_pass(
                 continue;
             }
             let identifier = format!("reminder:{key}");
-            let submitted = platform::submit_reminder_notification(&title, &body, &conv.thread_id,
+            let submitted = submit(&title, &body, &conv.thread_id,
                 conv.thread_type, &identifier, &receipt);
             if !submitted && permission == platform::NotificationPermission::Unavailable {
                 // Unsupported platforms/standalone tests retain the visible in-app fallback.
@@ -45288,8 +45309,9 @@ mod tests {
         let settings = AppSettings { sound_enabled: false, ..Default::default() };
         let events = std::sync::Mutex::new(Vec::new());
         for _ in 0..2 {
-            check_due_reminders_pass(&db, &cache,
-                &settings, false, false, &audio, &|e| events.lock().unwrap().push(e));
+            check_due_reminders_pass_with_notifier(&db, &cache,
+                &settings, false, false, &audio, &|e| events.lock().unwrap().push(e),
+                platform::NotificationPermission::Unavailable, &|_, _, _, _, _, _| false);
         }
         assert_eq!(events.lock().unwrap().len(), 1, "the same due occurrence must survive a fresh session");
         let _ = std::fs::remove_dir_all(cache_dir);

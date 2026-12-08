@@ -1,19 +1,38 @@
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    println!("cargo:rerun-if-env-changed=ALOCHAT_VERSION");
+    let app_version = std::env::var("ALOCHAT_VERSION")
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+    let app_version = app_version.trim().trim_start_matches('v');
+    let components: Vec<_> = app_version.split('.').collect();
+    assert!(
+        components.len() == 3 && components.iter().all(|part| {
+            !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()) && part.parse::<u16>().is_ok()
+        }),
+        "ALOCHAT_VERSION must have three numeric components <= 65535"
+    );
+    println!("cargo:rustc-env=ALOCHAT_APP_VERSION={app_version}");
 
     #[cfg(windows)]
     if target_os == "windows" {
-        let pkg_version = env!("CARGO_PKG_VERSION");
+        println!("cargo:rerun-if-changed=windows.manifest");
+        println!("cargo:rerun-if-changed=assets/zalo_rust.ico");
         let mut resource = winresource::WindowsResource::new();
-        resource.set("ProductName", "ZaloRust");
-        resource.set("FileDescription", "Zalo Desktop Client (Rust)");
+        resource.set("ProductName", "AloChat");
+        resource.set("FileDescription", "AloChat Desktop Client (Rust)");
         resource.set("OriginalFilename", "ZaloRust.exe");
         resource.set("InternalName", "ZaloRust");
-        resource.set("CompanyName", "PhamTriHien");
+        resource.set("CompanyName", "AloChat contributors");
         resource.set("LegalCopyright", "Copyright (c) 2026 PhamTriHien");
-        resource.set("FileVersion", pkg_version);
-        resource.set("ProductVersion", pkg_version);
-        resource.set("icon", "assets/zalo_rust.ico");
+        resource.set("FileVersion", app_version);
+        resource.set("ProductVersion", app_version);
+        let mut version_parts = components.iter().map(|part| part.parse::<u64>().unwrap());
+        let file_version = (version_parts.next().unwrap() << 48)
+            | (version_parts.next().unwrap() << 32)
+            | (version_parts.next().unwrap() << 16);
+        resource.set_version_info(winresource::VersionInfo::FILEVERSION, file_version);
+        resource.set_version_info(winresource::VersionInfo::PRODUCTVERSION, file_version);
+        resource.set_icon("assets/zalo_rust.ico");
         resource.set_manifest_file("windows.manifest");
         resource
             .compile()

@@ -8,6 +8,7 @@ dist/
 run-data/
 
 # Build outputs and caches
+.agents/
 .DS_Store
 **/target/
 **/.codegraph/

@@ -9,5 +9,6 @@ pub mod runtime;
 pub mod state;
 pub mod theme;
 pub mod ui;
+mod updater;
 pub mod voip_bridge;
 pub mod zcloud_service;

@@ -2288,7 +2288,7 @@ pub fn ensure_start_menu_aumid_shortcut() {
     let Ok(programs_dir) = programs_dir else {
         return;
     };
-    let lnk_path = programs_dir.join("ZaloRust.lnk");
+    let lnk_path = programs_dir.join("AloChat.lnk");
 
     let _com = ToastComGuard::init();
     if start_menu_shortcut_matches(&lnk_path, &exe_clean) {

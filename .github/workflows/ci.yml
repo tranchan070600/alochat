@@ -13,7 +13,12 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-latest
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,18 +26,37 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: vendor/zalo-rust
 
-      - name: Run protocol and store tests
-        run: cargo test --locked --manifest-path vendor/zalo-rust/Cargo.toml -p zalo-proto -p zalo-store
-
-      - name: Run app runtime and sync tests
-        run: |
-          cargo test --locked --manifest-path vendor/zalo-rust/Cargo.toml -p zalo-app runtime::tests
-          cargo test --locked --manifest-path vendor/zalo-rust/Cargo.toml -p zalo-app message_sync::tests
+      - name: Run workspace tests
+        run: cargo test --locked --manifest-path vendor/zalo-rust/Cargo.toml --workspace
 
       - name: Run macOS packaging test
+        if: runner.os == 'macOS'
         run: python3 scripts/test-package-macos.py
+
+      - name: Run Windows packaging tests
+        run: python scripts/test-package-windows.py
+
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        run: cargo build --locked --manifest-path vendor/zalo-rust/Cargo.toml -p zalo-app
+
+      - name: Ensure Inno Setup is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = & ./scripts/setup-inno.ps1 -InstallDir "$env:RUNNER_TEMP/alochat-inno"
+          "ALOCHAT_ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Validate Windows installer compilation
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py debug --installer --iscc "$env:ALOCHAT_ISCC"

@@ -1,4 +1,4 @@
-name: Release macOS
+name: Release macOS and Windows
 
 on:
   push:
@@ -15,32 +15,80 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    runs-on: macos-latest
+  build-and-package:
+    name: Package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ALOCHAT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: vendor/zalo-rust
 
-      - name: Run packaging test
+      - name: Run macOS packaging test
+        if: runner.os == 'macOS'
         run: python3 scripts/test-package-macos.py
+
+      - name: Run Windows packaging tests
+        run: python scripts/test-package-windows.py
 
       - name: Build release binary
         run: cargo build --locked --release --manifest-path vendor/zalo-rust/Cargo.toml
 
       - name: Package AloChat.app
-        env:
-          ALOCHAT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        if: runner.os == 'macOS'
         run: |
           python3 scripts/package-macos.py release
-          ditto -c -k --sequesterRsrc --keepParent dist/AloChat.app AloChat-macOS.zip
+          ditto -c -k --sequesterRsrc --keepParent dist/AloChat.app dist/AloChat-macOS.zip
+
+      - name: Ensure Inno Setup is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = & ./scripts/setup-inno.ps1 -InstallDir "$env:RUNNER_TEMP/alochat-inno"
+          "ALOCHAT_ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Package Windows ZIP and installer
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py release --installer --iscc "$env:ALOCHAT_ISCC"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ runner.os }}
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build-and-package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -48,4 +96,8 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: AloChat ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: AloChat-macOS.zip
+          fail_on_unmatched_files: true
+          files: |
+            dist/AloChat-macOS.zip
+            dist/AloChat-windows-x86_64.zip
+            dist/AloChat-windows-x86_64-setup.exe

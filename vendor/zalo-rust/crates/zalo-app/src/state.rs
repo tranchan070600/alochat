@@ -582,6 +582,7 @@ pub fn current_app_version() -> &'static str {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VERSION
         .get_or_init(|| {
+            #[cfg(target_os = "macos")]
             if let Ok(exe) = std::env::current_exe()
                 && let Some(contents_dir) = exe.parent().and_then(|p| p.parent())
             {
@@ -600,7 +601,7 @@ pub fn current_app_version() -> &'static str {
                     }
                 }
             }
-            env!("CARGO_PKG_VERSION").to_string()
+            env!("ALOCHAT_APP_VERSION").to_string()
         })
         .as_str()
 }

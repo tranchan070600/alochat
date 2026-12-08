@@ -4532,7 +4532,7 @@ fn draw_settings_modal(
                                                 RichText::new(if state.app_update.downloading {
                                                     "Đang tải bản mới..."
                                                 } else {
-                                                    "Tải & Cài đặt bản mới"
+                                                    if cfg!(windows) { "Tải bản cập nhật" } else { "Tải & Cài đặt bản mới" }
                                                 })
                                                 .size(theme::scaled_size(13.0))
                                                 .strong()
