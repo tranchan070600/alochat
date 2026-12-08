@@ -504,6 +504,25 @@ fn composer_editor_id(thread: &ThreadKey) -> Id {
     Id::unique(("composer_text_edit", &thread.thread_id, thread.db_type()))
 }
 
+pub(super) fn request_composer_focus(ctx: &egui::Context, thread: &ThreadKey) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("composer_focus_request"), thread.clone()));
+    ctx.request_repaint();
+}
+
+fn apply_requested_composer_focus(response: &egui::Response, thread: &ThreadKey) {
+    let request_id = Id::unique("composer_focus_request");
+    let requested = response
+        .ctx
+        .data(|d| d.get_temp::<ThreadKey>(request_id))
+        .as_ref()
+        == Some(thread);
+    if requested && response.enabled() {
+        response.ctx.data_mut(|d| d.remove::<ThreadKey>(request_id));
+        // Do this after TextEdit handles the row click as a click outside itself.
+        response.request_focus();
+    }
+}
+
 #[derive(Clone, Default)]
 struct ChatScrollMemory {
     thread_key: String,
@@ -19006,6 +19025,7 @@ fn draw_composer(
                                     })
                                     .layouter(&mut layouter)
                                     .show(ui);
+                                apply_requested_composer_focus(&out.response, thread);
                                 let markers =
                                     composer_list_line_markers(&draft.text, &composer_styles);
                                 Some((out, markers))

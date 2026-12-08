@@ -4030,6 +4030,21 @@ pub struct RuntimeHandle {
 }
 
 impl RuntimeHandle {
+    /// Render UI tests without account storage, network workers or OS integrations.
+    #[cfg(test)]
+    pub(crate) fn for_ui_test() -> (Self, mpsc::UnboundedReceiver<UiCommand>) {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let handle = Self {
+            cmd_tx,
+            shutdown_tx,
+            coord_done: Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())),
+            coord_join: std::sync::Mutex::new(None),
+            _runtime: Arc::new(tokio::runtime::Builder::new_current_thread().build().unwrap()),
+        };
+        (handle, cmd_rx)
+    }
+
     pub fn spawn(
         egui_ctx: egui::Context,
         db: ZaloDb,
@@ -24711,6 +24726,23 @@ async fn handle_authenticated_cmd(
                 )
                 .await;
             });
+        }
+        UiCommand::MovePinnedConversation { source, target, before } => {
+            match db.move_pinned_conversation(
+                (&source.thread_id, source.db_type()),
+                (&target.thread_id, target.db_type()),
+                before,
+            ) {
+                Ok(_) => {
+                    if let Ok(conversations) = db.list_conversations() {
+                        emit(AppEvent::ConversationsUpdated(conversations));
+                    }
+                }
+                Err(error) => emit(AppEvent::Toast {
+                    text: friendly_error_text("Không lưu được thứ tự hội thoại ghim", &error),
+                    is_error: true,
+                }),
+            }
         }
         UiCommand::SetPinned { thread, pinned } => {
             let prev_pinned = db

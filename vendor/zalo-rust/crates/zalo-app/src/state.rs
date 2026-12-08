@@ -3436,6 +3436,11 @@ pub enum UiCommand {
         thread: ThreadKey,
         pinned: bool,
     },
+    MovePinnedConversation {
+        source: ThreadKey,
+        target: ThreadKey,
+        before: bool,
+    },
     SetMuted {
         thread: ThreadKey,
         muted: bool,

@@ -17,6 +17,9 @@ use crate::error::{Result, StoreError};
 use crate::paths::ensure_parent_dir;
 use crate::session::{pbkdf2_hmac_sha256, write_atomic};
 
+#[path = "db/pinned_order.rs"]
+mod pinned_order;
+
 const CURRENT_SCHEMA_VERSION: &str = "11";
 const MAX_E2EE_SIGNED_PREKEYS: i64 = 20;
 const MAX_CUSTOM_STICKER_ASSET_BYTES: u64 = 2 * 1024 * 1024;
@@ -55,6 +58,7 @@ const BACKUP_SAFE_KV_KEYS: &[&str] = &[
     "conversation_labels_version",
     "archived_chats_version",
     "cloud_unpinned",
+    pinned_order::KEY,
     KV_BOARD_VERSIONS,
     KV_GIF_RECENTS,
     KV_GIF_FAVORITES,
@@ -1720,16 +1724,10 @@ impl ZaloDb {
         Ok(conv)
     }
 
-    /// Lists all conversations ordered by pinned status first, then most recent message timestamp, then title.
+    /// Lists conversations with saved pin order first, then the usual recency/title order.
     pub fn list_conversations(&self) -> Result<Vec<DbConversation>> {
         let conn = self.lock()?;
-        let sql = format!(
-            "SELECT {CONVERSATION_COLUMNS} FROM conversations \
-             ORDER BY is_pinned DESC, last_msg_ts DESC, title COLLATE NOCASE ASC"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([], map_conversation_row)?;
-        collect_rows(rows)
+        pinned_order::list_conversations(&conn)
     }
 
     /// Resets `last_msg_ts` to `0` for conversations that have an empty `last_msg_id`.

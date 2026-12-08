@@ -35,6 +35,16 @@ const SEARCH_MSGS_INITIAL: usize = 25;
 const SEARCH_FILES_INITIAL: usize = 10;
 const SEARCH_LINKS_INITIAL: usize = 10;
 
+#[path = "conversation_list/layout.rs"]
+mod layout;
+
+#[path = "conversation_list/pinned_reorder.rs"]
+mod pinned_reorder;
+
+#[cfg(test)]
+#[path = "conversation_list/interaction_tests.rs"]
+mod interaction_tests;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum SearchCategoryFilter {
     #[default]
@@ -447,258 +457,270 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
         state.drop_target_thread = None;
     }
 
-    egui::Panel::left("conv_list")
-        .resizable(true)
-        .default_size(344.0)
-        .min_size(260.0)
-        .max_size(440.0)
-        .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(pal.sidebar_bg)
-                .inner_margin(Margin::same(0)),
-        )
-        .show(ui, |ui| {
-            let panel_rect = ui.max_rect();
+    layout::show_panel(ui, &pal, |ui, compact| {
+        let panel_rect = ui.max_rect();
 
+        let search_header = if compact {
+            layout::compact_header(ui, &pal, &state.settings.ui_language);
+            SearchHeaderState {
+                has_focus: false,
+                enter_submitted: false,
+            }
+        } else {
             draw_ws_status_banner(ui, state, runtime, &pal);
             draw_conv_list_banner(ui, state, &pal);
             draw_offline_queue_banner(ui, state, runtime, &pal);
             draw_message_sync(ui, state, runtime, &pal);
-            let search_header = draw_search_header(ui, state, runtime, &pal);
+            let header = draw_search_header(ui, state, runtime, &pal);
             draw_filter_tabs(ui, state, runtime, &pal);
+            header
+        };
 
-            let trimmed_raw = state.conv_search.trim().to_string();
-            let now_ms = Utc::now().timestamp_millis();
-            let hidden_unlocked = state.is_hidden_unlocked(now_ms);
-            let any_focused = ui.ctx().memory(|m| m.focused().is_some());
-            let pointer_in_panel = ui.rect_contains_pointer(panel_rect);
-            let search_nav_active = matches!(state.modal, ModalKind::None)
-                && (search_header.has_focus || (!any_focused && pointer_in_panel));
+        let trimmed_raw = if compact {
+            String::new()
+        } else {
+            state.conv_search.trim().to_string()
+        };
+        let now_ms = Utc::now().timestamp_millis();
+        let hidden_unlocked = state.is_hidden_unlocked(now_ms);
+        let any_focused = ui.ctx().memory(|m| m.focused().is_some());
+        let pointer_in_panel = ui.rect_contains_pointer(panel_rect);
+        let search_nav_active = matches!(state.modal, ModalKind::None)
+            && (search_header.has_focus || (!any_focused && pointer_in_panel));
 
-            if trimmed_raw.is_empty() {
-                ui.ctx().data_mut(|d| {
-                    d.remove::<SearchUiState>(search_ui_state_id());
-                    d.remove::<SearchCustomDateRange>(search_custom_date_id());
-                });
+        if !compact && trimmed_raw.is_empty() {
+            ui.ctx().data_mut(|d| {
+                d.remove::<SearchUiState>(search_ui_state_id());
+                d.remove::<SearchCustomDateRange>(search_custom_date_id());
+            });
+        } else if !compact {
+            state.scroll_to_selected_conv = false;
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(recent_searches_open_id(), false);
+                d.remove::<Rect>(recent_searches_rect_id());
+            });
+        }
+
+        let prev_recent_open = ui.ctx().data(|d| {
+            d.get_temp::<bool>(recent_searches_open_id())
+                .unwrap_or(false)
+        });
+        let prev_recent_rect = ui
+            .ctx()
+            .data(|d| d.get_temp::<Rect>(recent_searches_rect_id()));
+        let pointer_in_recent = prev_recent_rect
+            .is_some_and(|r| ui.input(|i| i.pointer.latest_pos().is_some_and(|p| r.contains(p))));
+        let recent_active = !compact
+            && trimmed_raw.is_empty()
+            && !state.recent_searches.is_empty()
+            && (search_header.has_focus || (prev_recent_open && pointer_in_recent));
+
+        let mut scroll_area = egui::ScrollArea::vertical()
+            .id_salt("conv_scroll")
+            .auto_shrink([false, false]);
+        if ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<bool>(layout::top_id()))
+            .unwrap_or(false)
+        {
+            scroll_area = scroll_area.vertical_scroll_offset(0.0);
+        }
+        let scroll_output = scroll_area.show(ui, |ui| {
+            if !trimmed_raw.is_empty() {
+                draw_global_search_results(
+                    ui,
+                    state,
+                    runtime,
+                    &pal,
+                    &trimmed_raw,
+                    hidden_unlocked,
+                    search_nav_active,
+                    search_header.enter_submitted,
+                );
+                return;
+            }
+
+            if recent_active {
+                draw_recent_searches_section(ui, state, runtime, &pal);
             } else {
-                state.scroll_to_selected_conv = false;
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(recent_searches_open_id(), false);
                     d.remove::<Rect>(recent_searches_rect_id());
                 });
             }
 
-            let prev_recent_open = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(recent_searches_open_id()).unwrap_or(false));
-            let prev_recent_rect = ui
-                .ctx()
-                .data(|d| d.get_temp::<Rect>(recent_searches_rect_id()));
-            let pointer_in_recent = prev_recent_rect.is_some_and(|r| {
-                ui.input(|i| i.pointer.latest_pos().is_some_and(|p| r.contains(p)))
+            if state.conv_filter == ConvFilter::Hidden && !hidden_unlocked {
+                state.scroll_to_selected_conv = false;
+                if compact {
+                    layout::compact_empty(ui, &pal, true, &state.settings.ui_language);
+                } else {
+                    draw_hidden_locked_state(ui, state, &pal);
+                }
+                return;
+            }
+
+            let extra_filter = ui.ctx().data(|d| {
+                d.get_temp::<ConvExtraFilter>(conv_extra_filter_id())
+                    .unwrap_or_default()
             });
-            let recent_active = trimmed_raw.is_empty()
-                && !state.recent_searches.is_empty()
-                && (search_header.has_focus || (prev_recent_open && pointer_in_recent));
-
-            egui::ScrollArea::vertical()
-                .id_salt("conv_scroll")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if !trimmed_raw.is_empty() {
-                        draw_global_search_results(
-                            ui,
-                            state,
-                            runtime,
-                            &pal,
-                            &trimmed_raw,
-                            hidden_unlocked,
-                            search_nav_active,
-                            search_header.enter_submitted,
-                        );
-                        return;
+            let active_label_ids: Vec<String> = if !state.selected_label_ids.is_empty() {
+                state.selected_label_ids.clone()
+            } else if let Some(lid) = state.selected_label_filter.clone() {
+                vec![lid]
+            } else {
+                Vec::new()
+            };
+            let partition_empty = !compact
+                && extra_filter == ConvExtraFilter::None
+                && matches!(state.conv_filter, ConvFilter::Priority | ConvFilter::Groups);
+            let mut main_indices: Vec<usize> = Vec::new();
+            let mut empty_group_indices: Vec<usize> = Vec::new();
+            for idx in 0..state.conversations.len() {
+                let conv_ref = &state.conversations[idx];
+                let matches_base = match extra_filter {
+                    ConvExtraFilter::None => {
+                        conv_matches_filter(state, conv_ref, state.conv_filter, hidden_unlocked)
                     }
-
-                    if recent_active {
-                        draw_recent_searches_section(ui, state, runtime, &pal);
-                    } else {
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(recent_searches_open_id(), false);
-                            d.remove::<Rect>(recent_searches_rect_id());
-                        });
+                    ConvExtraFilter::AllCombined => !conv_ref.is_hidden,
+                    ConvExtraFilter::Oa => !conv_ref.is_hidden && conv_is_oa(state, conv_ref),
+                    ConvExtraFilter::Mentions => {
+                        !conv_ref.is_hidden
+                            && conv_ref.thread_type == thread_type::GROUP
+                            && conv_ref.unread_mentions > 0
                     }
-
-                    if state.conv_filter == ConvFilter::Hidden && !hidden_unlocked {
-                        state.scroll_to_selected_conv = false;
-                        draw_hidden_locked_state(ui, state, &pal);
-                        return;
+                };
+                if !matches_base {
+                    continue;
+                }
+                let conv = &state.conversations[idx];
+                if !active_label_ids.is_empty() {
+                    let assigned = cached_label_ids_for(&mut state.conv_label_ids_cache, conv);
+                    if !assigned.iter().any(|id| active_label_ids.contains(id)) {
+                        continue;
                     }
-
-                    let extra_filter = ui
-                        .ctx()
-                        .data(|d| d.get_temp::<ConvExtraFilter>(conv_extra_filter_id()).unwrap_or_default());
-                    let active_label_ids: Vec<String> = if !state.selected_label_ids.is_empty() {
-                        state.selected_label_ids.clone()
-                    } else if let Some(lid) = state.selected_label_filter.clone() {
-                        vec![lid]
-                    } else {
-                        Vec::new()
-                    };
-                    let partition_empty = extra_filter == ConvExtraFilter::None
-                        && matches!(state.conv_filter, ConvFilter::Priority | ConvFilter::Groups);
-                    let mut main_indices: Vec<usize> = Vec::new();
-                    let mut empty_group_indices: Vec<usize> = Vec::new();
-                    for idx in 0..state.conversations.len() {
-                        let conv_ref = &state.conversations[idx];
-                        let matches_base = match extra_filter {
-                            ConvExtraFilter::None => conv_matches_filter(
-                                state,
-                                conv_ref,
-                                state.conv_filter,
-                                hidden_unlocked,
-                            ),
-                            ConvExtraFilter::AllCombined => !conv_ref.is_hidden,
-                            ConvExtraFilter::Oa => !conv_ref.is_hidden && conv_is_oa(state, conv_ref),
-                            ConvExtraFilter::Mentions => {
-                                !conv_ref.is_hidden
-                                    && conv_ref.thread_type == thread_type::GROUP
-                                    && conv_ref.unread_mentions > 0
-                            }
-                        };
-                        if !matches_base {
-                            continue;
-                        }
-                        let conv = &state.conversations[idx];
-                        if !active_label_ids.is_empty() {
-                            let assigned =
-                                cached_label_ids_for(&mut state.conv_label_ids_cache, conv);
-                            if !assigned.iter().any(|id| active_label_ids.contains(id)) {
-                                continue;
-                            }
-                        }
-                        if partition_empty {
-                            let is_selected = state.selected_thread.as_ref().is_some_and(|s| {
-                                s.thread_id == conv.thread_id && s.db_type() == conv.thread_type
-                            });
-                            let is_empty_group = !is_selected
-                                && conv.thread_type == thread_type::GROUP
-                                && !conv.is_pinned
-                                && conv.unread_count <= 0
-                                && conv.last_msg_ts == 0
-                                && cached_label_ids_for(&mut state.conv_label_ids_cache, conv)
-                                    .is_empty();
-                            if is_empty_group {
-                                empty_group_indices.push(idx);
-                                continue;
-                            }
-                        }
-                        main_indices.push(idx);
+                }
+                if partition_empty {
+                    let is_selected = state.selected_thread.as_ref().is_some_and(|s| {
+                        s.thread_id == conv.thread_id && s.db_type() == conv.thread_type
+                    });
+                    let is_empty_group = !is_selected
+                        && conv.thread_type == thread_type::GROUP
+                        && !conv.is_pinned
+                        && conv.unread_count <= 0
+                        && conv.last_msg_ts == 0
+                        && cached_label_ids_for(&mut state.conv_label_ids_cache, conv).is_empty();
+                    if is_empty_group {
+                        empty_group_indices.push(idx);
+                        continue;
                     }
+                }
+                main_indices.push(idx);
+            }
 
-                    if main_indices.is_empty() && empty_group_indices.is_empty() {
-                        state.scroll_to_selected_conv = false;
-                        draw_empty_conversations(ui, state, &pal);
-                        return;
-                    }
+            if main_indices.is_empty() && empty_group_indices.is_empty() {
+                state.scroll_to_selected_conv = false;
+                if compact {
+                    layout::compact_empty(ui, &pal, false, &state.settings.ui_language);
+                } else {
+                    draw_empty_conversations(ui, state, &pal);
+                }
+                return;
+            }
 
-                    let visible_indices: Vec<usize> = if state.empty_groups_expanded {
-                        main_indices
-                            .iter()
-                            .copied()
-                            .chain(empty_group_indices.iter().copied())
-                            .collect()
-                    } else {
-                        main_indices.clone()
-                    };
-                    if !visible_indices.is_empty()
-                        && !ui.ctx().egui_wants_keyboard_input()
-                        && !state.composer_autocomplete_open
-                        && matches!(state.modal, ModalKind::None)
-                    {
-                        let (arrow_up, arrow_down) = ui.ctx().input_mut(|i| {
-                            let up = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
-                            let down = !up
-                                && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
-                            (up, down)
-                        });
-                        if arrow_up || arrow_down {
-                            let cur_pos = state.selected_thread.as_ref().and_then(|sel| {
-                                visible_indices.iter().position(|&idx| {
-                                    let c = &state.conversations[idx];
-                                    c.thread_id == sel.thread_id && c.thread_type == sel.db_type()
-                                })
-                            });
-                            let next_pos = match (arrow_up, cur_pos) {
-                                (true, Some(p)) => p.saturating_sub(1),
-                                (true, None) => visible_indices.len().saturating_sub(1),
-                                (false, Some(p)) => (p + 1).min(visible_indices.len() - 1),
-                                (false, None) => 0,
-                            };
-                            let target_idx = visible_indices[next_pos];
-                            let target_key = {
-                                let c = &state.conversations[target_idx];
-                                ThreadKey::from_db(&c.thread_id, c.thread_type)
-                            };
-                            if state.selected_thread.as_ref() != Some(&target_key) {
-                                select_thread(state, runtime, target_key);
-                            }
-                            state.scroll_to_selected_conv = true;
-                        }
-                    }
-
-                    ui.add_space(4.0);
-                    let row_h = conv_row_height();
-                    let row_avail_w = ui.available_width();
-                    for idx in main_indices {
-                        let is_selected_scroll = state.scroll_to_selected_conv && {
-                            let conv = &state.conversations[idx];
-                            state.selected_thread.as_ref().is_some_and(|s| {
-                                s.thread_id == conv.thread_id && s.db_type() == conv.thread_type
-                            })
-                        };
-                        let expected_rect =
-                            Rect::from_min_size(ui.cursor().min, Vec2::new(row_avail_w, row_h));
-                        let visible = ui.is_rect_visible(expected_rect.expand(row_h));
-                        let (thread_id, thread_type_val) = {
-                            let conv = &state.conversations[idx];
-                            (conv.thread_id.clone(), conv.thread_type)
-                        };
-                        ui.push_id((&thread_id, thread_type_val), |ui| {
-                            let more_popup_id = ui.make_persistent_id((
-                                "conv_more_popup",
-                                &thread_id,
-                                thread_type_val,
-                            ));
-                            let popup_open = Popup::is_id_open(ui.ctx(), more_popup_id);
-                            if !is_selected_scroll && !popup_open && !visible {
-                                ui.allocate_space(Vec2::new(row_avail_w, row_h));
-                                return;
-                            }
-                            let conv = state.conversations[idx].clone();
-                            draw_conversation_row(ui, state, runtime, &pal, &conv);
-                        });
-                    }
-
-                    if !empty_group_indices.is_empty() {
-                        draw_empty_groups_footer(
-                            ui,
-                            state,
-                            runtime,
-                            &pal,
-                            &empty_group_indices,
-                        );
-                    }
-                    state.scroll_to_selected_conv = false;
-                    ui.add_space(6.0);
+            let visible_indices: Vec<usize> = if state.empty_groups_expanded {
+                main_indices
+                    .iter()
+                    .copied()
+                    .chain(empty_group_indices.iter().copied())
+                    .collect()
+            } else {
+                main_indices.clone()
+            };
+            if !visible_indices.is_empty()
+                && !ui.ctx().egui_wants_keyboard_input()
+                && !state.composer_autocomplete_open
+                && matches!(state.modal, ModalKind::None)
+            {
+                let (arrow_up, arrow_down) = ui.ctx().input_mut(|i| {
+                    let up = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    let down = !up && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                    (up, down)
                 });
+                if arrow_up || arrow_down {
+                    let cur_pos = state.selected_thread.as_ref().and_then(|sel| {
+                        visible_indices.iter().position(|&idx| {
+                            let c = &state.conversations[idx];
+                            c.thread_id == sel.thread_id && c.thread_type == sel.db_type()
+                        })
+                    });
+                    let next_pos = match (arrow_up, cur_pos) {
+                        (true, Some(p)) => p.saturating_sub(1),
+                        (true, None) => visible_indices.len().saturating_sub(1),
+                        (false, Some(p)) => (p + 1).min(visible_indices.len() - 1),
+                        (false, None) => 0,
+                    };
+                    let target_idx = visible_indices[next_pos];
+                    let target_key = {
+                        let c = &state.conversations[target_idx];
+                        ThreadKey::from_db(&c.thread_id, c.thread_type)
+                    };
+                    if state.selected_thread.as_ref() != Some(&target_key) {
+                        select_thread(ui.ctx(), state, runtime, target_key);
+                    }
+                    state.scroll_to_selected_conv = true;
+                }
+            }
 
-            ui.painter().vline(
-                panel_rect.right() - 0.5,
-                panel_rect.y_range(),
-                Stroke::new(1.0, pal.divider),
-            );
+            ui.add_space(4.0);
+            let row_h = conv_row_height();
+            let row_avail_w = ui.available_width();
+            for idx in main_indices {
+                let is_selected_scroll = state.scroll_to_selected_conv && {
+                    let conv = &state.conversations[idx];
+                    state.selected_thread.as_ref().is_some_and(|s| {
+                        s.thread_id == conv.thread_id && s.db_type() == conv.thread_type
+                    })
+                };
+                let expected_rect =
+                    Rect::from_min_size(ui.cursor().min, Vec2::new(row_avail_w, row_h));
+                let visible = ui.is_rect_visible(expected_rect.expand(row_h));
+                let (thread_id, thread_type_val) = {
+                    let conv = &state.conversations[idx];
+                    (conv.thread_id.clone(), conv.thread_type)
+                };
+                ui.push_id((&thread_id, thread_type_val), |ui| {
+                    let more_popup_id =
+                        ui.make_persistent_id(("conv_more_popup", &thread_id, thread_type_val));
+                    let popup_open = Popup::is_id_open(ui.ctx(), more_popup_id);
+                    if !is_selected_scroll && !popup_open && !visible {
+                        ui.allocate_space(Vec2::new(row_avail_w, row_h));
+                        return;
+                    }
+                    let conv = state.conversations[idx].clone();
+                    draw_conversation_row(ui, state, runtime, &pal, &conv);
+                });
+            }
+
+            if !empty_group_indices.is_empty() {
+                draw_empty_groups_footer(ui, state, runtime, &pal, &empty_group_indices);
+            }
+            state.scroll_to_selected_conv = false;
+            ui.add_space(48.0);
         });
+
+        layout::return_to_top(
+            ui,
+            &pal,
+            scroll_output.inner_rect,
+            scroll_output.state.clamped_offset().y,
+        );
+
+        ui.painter().vline(
+            panel_rect.right() - 0.5,
+            panel_rect.y_range(),
+            Stroke::new(1.0, pal.divider),
+        );
+    });
 }
 
 fn draw_empty_conversations(ui: &mut egui::Ui, state: &mut AppState, pal: &ZaloPalette) {
@@ -3338,7 +3360,7 @@ fn draw_remote_user_lookup_section(
                     if is_self {
                         state.modal = ModalKind::ProfileAndLogout;
                     } else {
-                        select_thread(state, runtime, ThreadKey::user(&user.uid));
+                        select_thread(ui.ctx(), state, runtime, ThreadKey::user(&user.uid));
                     }
                     clear_after = true;
                 }
@@ -3362,7 +3384,7 @@ fn draw_remote_user_lookup_section(
                     {
                         save_recent_search(runtime, raw_query);
                         ensure_cached_user_from_find_result(state, &user);
-                        select_thread(state, runtime, ThreadKey::user(&user.uid));
+                        select_thread(ui.ctx(), state, runtime, ThreadKey::user(&user.uid));
                         clear_after = true;
                     }
                     if !is_self
@@ -4010,7 +4032,7 @@ fn draw_global_search_results(
                 }
                 if !row_clicked {
                     let key = ThreadKey::from_db(&conv.thread_id, conv.thread_type);
-                    select_thread(state, runtime, key);
+                    select_thread(ui.ctx(), state, runtime, key);
                 }
                 clear_global_search(state);
                 activated_any = true;
@@ -4065,7 +4087,7 @@ fn draw_global_search_results(
                     save_recent_search(runtime, raw_query);
                 }
                 let key = ThreadKey::user(&friend.uid);
-                select_thread(state, runtime, key);
+                select_thread(ui.ctx(), state, runtime, key);
                 clear_global_search(state);
                 activated_any = true;
             }
@@ -4138,7 +4160,7 @@ fn draw_global_search_results(
                     save_recent_search(runtime, raw_query);
                 }
                 let key = ThreadKey::group(&group.group_id);
-                select_thread(state, runtime, key);
+                select_thread(ui.ctx(), state, runtime, key);
                 clear_global_search(state);
                 activated_any = true;
             }
@@ -4318,7 +4340,7 @@ fn draw_global_search_results(
                         filename: file_name.clone(),
                     });
                 } else {
-                    select_thread(state, runtime, key.clone());
+                    select_thread(ui.ctx(), state, runtime, key.clone());
                     clear_global_search(state);
                     activated_any = true;
                 }
@@ -4353,7 +4375,7 @@ fn draw_global_search_results(
                 }
                 if ui.button(tr(&lang, "Đi tới hội thoại")).clicked() {
                     save_recent_search(runtime, raw_query);
-                    select_thread(state, runtime, key.clone());
+                    select_thread(ui.ctx(), state, runtime, key.clone());
                     clear_global_search(state);
                     ui.close();
                 }
@@ -4423,7 +4445,7 @@ fn draw_global_search_results(
                 if let Some(url) = open_target.as_ref() {
                     ui.ctx().open_url(OpenUrl::new_tab(url.clone()));
                 } else {
-                    select_thread(state, runtime, key.clone());
+                    select_thread(ui.ctx(), state, runtime, key.clone());
                     clear_global_search(state);
                     activated_any = true;
                 }
@@ -4449,7 +4471,7 @@ fn draw_global_search_results(
                 }
                 if ui.button(tr(&lang, "Đi tới hội thoại")).clicked() {
                     save_recent_search(runtime, raw_query);
-                    select_thread(state, runtime, key.clone());
+                    select_thread(ui.ctx(), state, runtime, key.clone());
                     clear_global_search(state);
                     ui.close();
                 }
@@ -5199,7 +5221,11 @@ fn draw_conversation_row(
     pal: &ZaloPalette,
     conv: &DbConversation,
 ) {
-    draw_conversation_row_inner(ui, state, runtime, pal, conv, false, None);
+    if ui.available_width() < layout::COMPACT_THRESHOLD {
+        layout::compact_row(ui, state, runtime, pal, conv);
+    } else {
+        draw_conversation_row_inner(ui, state, runtime, pal, conv, false, None);
+    }
 }
 
 fn draw_conversation_row_inner(
@@ -5220,7 +5246,8 @@ fn draw_conversation_row_inner(
 
     let avail_w = ui.available_width();
     let row_h = conv_row_height();
-    let (row_rect, mut resp) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::click());
+    let row_sense = if conv.is_pinned { Sense::click_and_drag() } else { Sense::click() };
+    let (row_rect, mut resp) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), row_sense);
     let pointer_in_row = ui.rect_contains_pointer(row_rect);
     let dragging_files = ui.input(|i| !i.raw.hovered_files.is_empty());
     let is_drop_target = dragging_files && pointer_in_row;
@@ -5876,8 +5903,9 @@ fn draw_conversation_row_inner(
     }
 
     let row_clicked = resp.clicked() && !more_btn_clicked && !more_btn_hovered;
+    pinned_reorder::handle_drag(ui, &resp, conv, runtime, pal);
     if row_clicked {
-        select_thread(state, runtime, key.clone());
+        select_thread(ui.ctx(), state, runtime, key.clone());
     }
 
     resp.context_menu(|ui| {
@@ -6038,7 +6066,7 @@ fn draw_conv_action_menu(
 
     if conv.thread_type == thread_type::GROUP {
         if ui.button(tr(&lang, "Xem thông tin")).clicked() {
-            select_thread(state, runtime, key.clone());
+            select_thread(ui.ctx(), state, runtime, key.clone());
             state.right_drawer_open = true;
             ui.close();
         }
@@ -6051,7 +6079,7 @@ fn draw_conv_action_menu(
                     GroupMgmtTab::Settings,
                 );
             } else {
-                select_thread(state, runtime, key.clone());
+                select_thread(ui.ctx(), state, runtime, key.clone());
                 state.right_drawer_open = true;
                 runtime.send(UiCommand::RefreshGroupInfo(conv.thread_id.clone()));
             }
@@ -6245,12 +6273,18 @@ fn draw_conv_action_menu(
     }
 }
 
-fn select_thread(state: &mut AppState, runtime: &RuntimeHandle, key: ThreadKey) {
+fn select_thread(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    runtime: &RuntimeHandle,
+    key: ThreadKey,
+) {
     state.selected_thread = Some(key.clone());
     state.clear_transient_chat_state();
     state.in_chat_search_query.clear();
     state.in_chat_search_results.clear();
     state.nav_tab = NavTab::Messages;
+    crate::ui::chat_view::request_composer_focus(ctx, &key);
     runtime.send(UiCommand::SelectConversation(key));
 }
 
