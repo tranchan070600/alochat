@@ -1,5 +1,9 @@
 use std::collections::HashMap;
 
+#[cfg(test)]
+#[path = "conversations/preload_tests.rs"]
+mod preload_tests;
+
 use chrono::{Duration as ChronoDuration, Local, Timelike, Utc};
 
 use crate::client::ZaloClient;
@@ -192,18 +196,68 @@ impl ZaloClient {
         &self,
         cursors: &HashMap<String, String>,
     ) -> Result<PreloadLastMessagesResponse> {
+        // Bound the *encoded* URL: AES/base64 and percent escaping expand the map.
+        // Bootstrap can supply 150 cursors, which exceeds the gateway URI limit.
+        const MAX_URL_BYTES: usize = 6000;
         let base = ZpwServiceMap::pick(&self.service_map().conversation, "conversation")?;
         let url_str = format!("{base}/api/preloadconvers/get-last-msgs");
-        let cursors_json = serde_json::to_string(cursors)?;
-        let params = serde_json::json!({
-            "threadIdLocalMsgId": cursors_json,
-            "imei": self.imei(),
-        });
-        let val = self.get_encrypted_value(&url_str, &params, &[]).await?;
-        let Some(parsed) = parse_value_if_json_str(val)? else {
-            return Ok(PreloadLastMessagesResponse::default());
-        };
-        Ok(parse_preload_last_messages(self.uid(), &parsed))
+        let mut entries: Vec<_> = cursors.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        // The empty slice is intentional: initial login still fetches previews.
+        let mut pending = vec![entries.as_slice()];
+        let mut merged = PreloadLastMessagesResponse::default();
+        let mut request_count = 0;
+        while let Some(batch) = pending.pop() {
+            let map: std::collections::BTreeMap<_, _> = batch.iter().copied().collect();
+            let params = serde_json::json!({
+                "threadIdLocalMsgId": serde_json::to_string(&map)?,
+                "imei": self.imei(),
+            });
+            let encrypted = crypto::encode_aes(self.secret_key(), &params.to_string())?;
+            let url = self.http.make_url(&url_str, &[("params", &encrypted)], true)?;
+            if url.as_str().len() > MAX_URL_BYTES {
+                if batch.len() <= 1 {
+                    return Err(ZaloError::InvalidArgument(
+                        "A single conversation preload cursor exceeds the URL size limit".into(),
+                    ));
+                }
+                let (left, right) = batch.split_at(batch.len() / 2);
+                pending.push(right);
+                pending.push(left);
+                continue;
+            }
+            request_count += 1;
+            let response = self.http.get(url, None).await?;
+            let value = match self.http.resolve_zalo_value(response, Some(self.secret_key())).await {
+                Ok(value) => value,
+                // Some gateways have a smaller limit. Splitting is finite; never
+                // drop cursors or retry unrelated errors as an empty success.
+                Err(ZaloError::Api { code: Some(414), .. }) if batch.len() > 1 => {
+                    tracing::warn!(cursor_count = batch.len(), "Splitting conversation preload after HTTP 414");
+                    let (left, right) = batch.split_at(batch.len() / 2);
+                    pending.push(right);
+                    pending.push(left);
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            if let Some(parsed) = parse_value_if_json_str(value)? {
+                let next = parse_preload_last_messages(self.uid(), &parsed);
+                // Servers may repeat global previews/control events in each batch.
+                append_unique(&mut merged.user_msgs, next.user_msgs);
+                append_unique(&mut merged.group_msgs, next.group_msgs);
+                append_unique(&mut merged.page_msgs, next.page_msgs);
+                append_unique(&mut merged.undos, next.undos);
+                append_unique(&mut merged.deletes, next.deletes);
+                append_unique(&mut merged.clear_unreads, next.clear_unreads);
+            }
+        }
+        tracing::info!(
+            cursor_count = cursors.len(), request_count,
+            user_messages = merged.user_msgs.len(), group_messages = merged.group_msgs.len(),
+            page_messages = merged.page_msgs.len(), "Conversation preview preload completed"
+        );
+        Ok(merged)
     }
 
     /// Preloads last-seen timestamps for a batch of groups and 1-1 user threads (`/api/preloadconvers/get-last-seen`).
@@ -2089,6 +2143,14 @@ fn parse_single_struct<T: serde::de::DeserializeOwned + Default>(
         }
     }
     Ok(serde_json::from_value(parsed)?)
+}
+
+fn append_unique<T: PartialEq>(target: &mut Vec<T>, values: Vec<T>) {
+    for value in values {
+        if !target.contains(&value) {
+            target.push(value);
+        }
+    }
 }
 
 fn parse_preload_last_messages(

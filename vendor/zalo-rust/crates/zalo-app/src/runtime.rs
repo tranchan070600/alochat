@@ -1,3 +1,5 @@
+mod offline_checkpoint;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -16703,18 +16705,8 @@ async fn handle_ws_event(
                 if flag.load(Ordering::SeqCst) {
                     return;
                 }
-                let last_u = db_clone
-                    .get_kv("ws_q_510_action")
-                    .ok()
-                    .flatten()
-                    .or_else(|| db_clone.get_kv(&ws_queue_kv_key(510, 1)).ok().flatten())
-                    .or_else(|| db_clone.get_kv("last_user_msg_id").ok().flatten());
-                let last_g = db_clone
-                    .get_kv("ws_q_511_action")
-                    .ok()
-                    .flatten()
-                    .or_else(|| db_clone.get_kv(&ws_queue_kv_key(511, 1)).ok().flatten())
-                    .or_else(|| db_clone.get_kv("last_group_msg_id").ok().flatten());
+                let last_u = offline_checkpoint::resume_cursor(&db_clone, 510, 1);
+                let last_g = offline_checkpoint::resume_cursor(&db_clone, 511, 1);
                 let last_ru = db_clone.get_kv(&ws_queue_kv_key(610, 1)).ok().flatten();
                 let last_rg = db_clone.get_kv(&ws_queue_kv_key(611, 1)).ok().flatten();
                 let last_ctrl = db_clone.get_kv(&ws_queue_kv_key(603, 1)).ok().flatten();
@@ -16747,22 +16739,7 @@ async fn handle_ws_event(
                 if !requested.insert((q.cmd, q.sub_cmd)) {
                     continue;
                 }
-                let kv_key = ws_queue_kv_key(q.cmd, q.sub_cmd);
-                let action_key = match q.cmd {
-                    510 => Some("ws_q_510_action"),
-                    511 => Some("ws_q_511_action"),
-                    _ => None,
-                };
-                let mut cursor = action_key
-                    .and_then(|ak| db.get_kv(ak).ok().flatten())
-                    .or_else(|| db.get_kv(&kv_key).ok().flatten());
-                if cursor.is_none() {
-                    if q.cmd == 510 && q.sub_cmd == 1 {
-                        cursor = db.get_kv("last_user_msg_id").ok().flatten();
-                    } else if q.cmd == 511 && q.sub_cmd == 1 {
-                        cursor = db.get_kv("last_group_msg_id").ok().flatten();
-                    }
-                }
+                let cursor = offline_checkpoint::resume_cursor(db, q.cmd, q.sub_cmd);
                 if let Err(err) = sess
                     .ws
                     .request_offline_queue(q.cmd, q.sub_cmd, cursor.is_none(), cursor.as_deref())
@@ -17607,6 +17584,14 @@ async fn handle_ws_event(
                     db_msgs.push(dbm);
                 }
 
+                if let Err(err) = db.upsert_messages_batch(&db_msgs) {
+                    // Keep the recovery checkpoint at the previous persisted page.
+                    // Continuing would permanently skip this page on reconnect.
+                    tracing::error!(cmd, sub_cmd, error = %err,
+                        "Offline message page not persisted; recovery checkpoint retained");
+                    return;
+                }
+
                 if !delivered_receipts_by_thread.is_empty() || !seen_receipts_by_thread.is_empty() {
                     let r_client = sess.client.clone();
                     tokio::spawn(async move {
@@ -17625,7 +17610,6 @@ async fn handle_ws_event(
                     });
                 }
 
-                log_db_err(db.upsert_messages_batch(&db_msgs), "ws OldMessagesPage upsert batch");
                 flush_pending_seen_for_messages(
                     db,
                     &sess.pending_seen_by_msg,
@@ -17708,6 +17692,13 @@ async fn handle_ws_event(
             if let Some(ref action_id) = last_action_id
                 && !action_id.is_empty()
             {
+                if let Err(err) = offline_checkpoint::commit_page(db, cmd, action_id) {
+                    tracing::error!(cmd, sub_cmd, error = %err,
+                        "Offline recovery checkpoint write failed; retaining previous page");
+                    return;
+                }
+                tracing::info!(cmd, sub_cmd, message_count = messages.len(), more,
+                    "Offline message page persisted; recovery checkpoint updated");
                 let cursor_kv = ws_queue_kv_key(cmd, sub_cmd);
                 maybe_update_cursor_kv(db, &cursor_kv, action_id);
                 if cmd == 510 {
