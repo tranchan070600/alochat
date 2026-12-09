@@ -38,6 +38,7 @@ pub(super) fn show_panel(
         let mut content =
             ui.new_child(UiBuilder::new().id_salt("conv_list_content").max_rect(rect));
         content.shrink_clip_rect(rect);
+        content.spacing_mut().item_spacing.y = 0.0;
         contents(&mut content, rect.width() < COMPACT_THRESHOLD);
     });
     if expand {
@@ -134,8 +135,7 @@ pub(super) fn return_to_top(ui: &mut egui::Ui, pal: &ZaloPalette, viewport: Rect
         .on_hover_text("Về đầu danh sách chat")
         .clicked()
     {
-        ui.ctx().data_mut(|d| d.insert_temp(top_id(), true));
-        ui.ctx().request_repaint();
+        request_scroll_to_top(ui.ctx());
     }
 }
 

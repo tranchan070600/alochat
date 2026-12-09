@@ -1,6 +1,17 @@
 use super::*;
 use egui::{Event, Modifiers, PointerButton, pos2, vec2};
 
+#[path = "menu_tests.rs"]
+mod menu_tests;
+#[path = "density_tests.rs"]
+mod density_tests;
+#[path = "navigation_tests.rs"]
+mod navigation_tests;
+#[path = "message_tests.rs"]
+mod message_tests;
+#[path = "preview.rs"]
+mod preview;
+
 struct Harness {
     ctx: egui::Context,
     state: AppState,
@@ -9,7 +20,12 @@ struct Harness {
     time: f64,
     panel: Rect,
     text: Vec<(String, Rect)>,
+    rects: Vec<(Rect, Color32)>,
     top_button: Option<Pos2>,
+    show_nav: bool,
+    active_nav_button: Option<Pos2>,
+    screen_size: Vec2,
+    preview: Option<preview::Capture>,
 }
 
 impl Harness {
@@ -46,6 +62,8 @@ impl Harness {
                 .insert(FontFamily::Name(name.into()), proportional.clone());
         }
         ctx.set_fonts(fonts);
+        #[cfg(windows)]
+        crate::platform::load_vietnamese_fonts(&ctx).expect("native Vietnamese UI fonts");
         let mut state = AppState::new(theme::ThemeMode::Dark);
         state.self_uid = "ui-test-self".into();
         state.auth_phase = AuthPhase::Authenticated;
@@ -76,20 +94,28 @@ impl Harness {
             time: 0.0,
             panel: Rect::NOTHING,
             text: vec![],
+            rects: vec![],
             top_button: None,
+            show_nav: false,
+            active_nav_button: None,
+            screen_size: vec2(1100.0, 800.0),
+            preview: None,
         }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
         self.time += 0.05;
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 800.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen_size)),
             time: Some(self.time),
             events,
             ..Default::default()
         };
         let mut panel = Rect::NOTHING;
         let mut output = self.ctx.run_ui(raw, |ui| {
+            if self.show_nav {
+                crate::ui::nav_rail::draw(ui, &mut self.state, &self.runtime);
+            }
             let panel_id = ui.make_persistent_id("conv_list");
             draw(ui, &mut self.state, &self.runtime);
             panel = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
@@ -99,7 +125,14 @@ impl Harness {
         });
         self.panel = panel;
         self.text.clear();
+        self.rects.clear();
         self.top_button = None;
+        self.active_nav_button = None;
+        let pal = theme::resolve_palette(
+            self.state.theme,
+            self.state.settings.accent_preset,
+            self.state.settings.high_contrast_override,
+        );
         fn collect(shape: &Shape, text: &mut Vec<(String, Rect)>) {
             match shape {
                 Shape::Text(s) => text.push((
@@ -110,8 +143,25 @@ impl Harness {
                 _ => {}
             }
         }
+        fn collect_rects(shape: &Shape, rects: &mut Vec<(Rect, Color32)>) {
+            match shape {
+                Shape::Rect(r) => rects.push((r.rect, r.fill)),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_rects(s, rects)),
+                _ => {}
+            }
+        }
         for shape in &output.shapes {
+            collect_rects(&shape.shape, &mut self.rects);
             collect(&shape.shape, &mut self.text);
+            if let Shape::Rect(rect) = &shape.shape {
+                if self.show_nav
+                    && rect.rect.right() <= panel.left()
+                    && (rect.rect.width() - 44.0).abs() < 0.1
+                    && rect.fill == pal.nav_rail_active
+                {
+                    self.active_nav_button = Some(rect.rect.center());
+                }
+            }
             if let Shape::Circle(circle) = &shape.shape {
                 if (circle.radius - 18.0).abs() < 0.1
                     && panel.contains(circle.center)
@@ -121,6 +171,9 @@ impl Harness {
                 }
             }
         }
+        if let Some(preview) = &mut self.preview {
+            preview.update(&self.ctx, &output, pal.chat_bg);
+        }
         output.textures_delta.clear();
     }
 
@@ -128,6 +181,24 @@ impl Harness {
         for _ in 0..8 {
             self.frame(vec![]);
         }
+    }
+
+    fn scroll_down(&mut self) {
+        self.frame(vec![
+            Event::PointerMoved(self.panel.center()),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -1000.0),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]);
+        self.settle();
+        assert!(
+            self.top_button.is_some(),
+            "list must be scrolled before reselection"
+        );
     }
 
     fn click(&mut self, pos: Pos2) {

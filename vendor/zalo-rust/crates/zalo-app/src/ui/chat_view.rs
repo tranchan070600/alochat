@@ -39,6 +39,13 @@ use crate::ui::emoticons::{
 };
 use crate::ui::icons::{self, IconKind};
 
+#[path = "chat_view/message_menu.rs"]
+mod message_menu;
+use message_menu::draw_message_context_menu;
+#[path = "chat_view/message_reactions.rs"]
+mod message_reactions;
+use message_reactions::draw_reaction_footer;
+
 const BURST_WINDOW_MS: i64 = 180_000;
 const RECALL_LIMIT_MS: i64 = 86_400_000;
 const STICKER_MAX_SIDE: f32 = 124.0;
@@ -5321,9 +5328,9 @@ fn draw_messages(
     let owner_id_key = Id::unique(("chat_hover_owner_msg_id", thread_map_key, is_popout));
     let bar_layer_id = egui::LayerId::new(Order::Foreground, bar_area_id);
     let mut next_hover_target: Option<HoverActionTarget> = None;
-    let prev_hover_bar_rect: Option<Rect> = ui.ctx().data(|d| d.get_temp(bar_rect_id));
+    let prev_hover_bar_rect = ui.ctx().data(|d| d.get_temp::<Option<Rect>>(bar_rect_id).flatten());
     let prev_more_open: bool = ui.ctx().data(|d| d.get_temp(more_open_id)).unwrap_or(false);
-    let prev_owner_msg_id: Option<String> = ui.ctx().data(|d| d.get_temp(owner_id_key));
+    let prev_owner_msg_id = ui.ctx().data(|d| d.get_temp::<Option<String>>(owner_id_key).flatten());
     let hover_mem = HoverBarMemory {
         bar_rect: prev_hover_bar_rect,
         more_open: prev_more_open,
@@ -7716,9 +7723,6 @@ fn draw_message_row(
         }
     }
 
-    if !msg.reactions.is_empty() {
-        draw_reaction_pills(ui, state, runtime, pal, ctx.thread, std::slice::from_ref(msg));
-    }
 
     if msg.delivery_state == DELIVERY_FAILED && !is_recalled {
         draw_failed_send_row(
@@ -8043,7 +8047,10 @@ fn draw_album_row(
                         .stroke(stroke)
                         .show(ui, |ui| {
                             ui.set_width(total_grid_w);
-                            if items.iter().any(|m| !m.is_recalled && is_forwarded_message(m)) {
+                            if items
+                                .iter()
+                                .any(|m| !m.is_recalled && is_forwarded_message(m))
+                            {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     let (ic_rect, _) =
@@ -8065,9 +8072,7 @@ fn draw_album_row(
                                 });
                                 ui.add_space(2.0);
                             }
-                            if let Some(urg_msg) =
-                                items.iter().max_by_key(|m| message_urgency(m))
-                            {
+                            if let Some(urg_msg) = items.iter().max_by_key(|m| message_urgency(m)) {
                                 draw_urgency_banner_if_any(ui, pal, urg_msg);
                             }
                             if let Some((q_msg, quote)) =
@@ -8120,16 +8125,35 @@ fn draw_album_row(
 
                             match items.len() {
                                 3 => {
-                                    let small_side = ((grid_w - gap) * 0.34).clamp(64.0, 116.0).floor();
+                                    let small_side =
+                                        ((grid_w - gap) * 0.34).clamp(64.0, 116.0).floor();
                                     let large_w = (total_grid_w - gap - small_side).max(80.0);
                                     let large_h = small_side * 2.0 + gap;
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = gap;
-                                        draw_tile_item(ui, &items[0], &item_atts[0], Vec2::new(large_w, large_h), 0);
+                                        draw_tile_item(
+                                            ui,
+                                            &items[0],
+                                            &item_atts[0],
+                                            Vec2::new(large_w, large_h),
+                                            0,
+                                        );
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = gap;
-                                            draw_tile_item(ui, &items[1], &item_atts[1], Vec2::splat(small_side), 0);
-                                            draw_tile_item(ui, &items[2], &item_atts[2], Vec2::splat(small_side), 0);
+                                            draw_tile_item(
+                                                ui,
+                                                &items[1],
+                                                &item_atts[1],
+                                                Vec2::splat(small_side),
+                                                0,
+                                            );
+                                            draw_tile_item(
+                                                ui,
+                                                &items[2],
+                                                &item_atts[2],
+                                                Vec2::splat(small_side),
+                                                0,
+                                            );
                                         });
                                     });
                                     ui.add_space(gap);
@@ -8155,7 +8179,8 @@ fn draw_album_row(
                                         };
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = gap;
-                                            for (item, att) in row_items.iter().zip(row_atts.iter()) {
+                                            for (item, att) in row_items.iter().zip(row_atts.iter())
+                                            {
                                                 draw_tile_item(ui, item, att, tile_size, 0);
                                             }
                                         });
@@ -8169,7 +8194,8 @@ fn draw_album_row(
                                     {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = gap;
-                                            for (item, att) in row_items.iter().zip(row_atts.iter()) {
+                                            for (item, att) in row_items.iter().zip(row_atts.iter())
+                                            {
                                                 draw_tile_item(ui, item, att, Vec2::splat(side), 0);
                                             }
                                         });
@@ -8187,9 +8213,16 @@ fn draw_album_row(
                                     {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = gap;
-                                            for (item, att) in row_items.iter().zip(row_atts.iter()) {
+                                            for (item, att) in row_items.iter().zip(row_atts.iter())
+                                            {
                                                 let ov = if global_idx == 8 { overflow } else { 0 };
-                                                draw_tile_item(ui, item, att, Vec2::splat(side), ov);
+                                                draw_tile_item(
+                                                    ui,
+                                                    item,
+                                                    att,
+                                                    Vec2::splat(side),
+                                                    ov,
+                                                );
                                                 global_idx += 1;
                                             }
                                         });
@@ -8227,26 +8260,40 @@ fn draw_album_row(
                                 .rev()
                                 .filter(|m| !m.is_recalled && m.msg_type != "chat.undo")
                                 .find_map(|m| format_msg_ttl_badge(m.ts, m.ttl, now_ms));
-                            let any_starred = items
-                                .iter()
-                                .any(|m| !m.is_recalled && m.msg_type != "chat.undo" && m.is_starred);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.add(
-                                    Label::new(theme::regular(
-                                        format_clock_time(last.ts),
-                                        11.0,
-                                        pal.text_muted,
-                                    ))
-                                    .selectable(false),
-                                );
-                                if any_starred {
-                                    draw_starred_badge(ui, pal);
-                                }
-                                if let Some(ttl_text) = ttl_badge {
-                                    draw_ttl_micro_badge(ui, pal, &ttl_text);
-                                }
+                            let any_starred = items.iter().any(|m| {
+                                !m.is_recalled && m.msg_type != "chat.undo" && m.is_starred
                             });
+                            if items.iter().any(|m| !m.reactions.is_empty()) {
+                                draw_reaction_footer(
+                                    ui,
+                                    state,
+                                    runtime,
+                                    pal,
+                                    thread,
+                                    items,
+                                    true,
+                                    ttl_badge.as_deref(),
+                                    any_starred,
+                                );
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.add(
+                                        Label::new(theme::regular(
+                                            format_clock_time(last.ts),
+                                            11.0,
+                                            pal.text_muted,
+                                        ))
+                                        .selectable(false),
+                                    );
+                                    if any_starred {
+                                        draw_starred_badge(ui, pal);
+                                    }
+                                    if let Some(ttl_text) = ttl_badge {
+                                        draw_ttl_micro_badge(ui, pal, &ttl_text);
+                                    }
+                                });
+                            }
                         })
                         .response
                 },
@@ -8260,7 +8307,8 @@ fn draw_album_row(
         let mut clicked_tile_key: Option<String> = None;
         let resp = ui
             .horizontal(|ui| {
-                if draw_album_multi_select_checkbox(ui, pal, all_selected, some_selected).clicked() {
+                if draw_album_multi_select_checkbox(ui, pal, all_selected, some_selected).clicked()
+                {
                     toggled = true;
                 }
                 let rem_w = ui.available_width().max(60.0);
@@ -8327,9 +8375,6 @@ fn draw_album_row(
         }
     }
 
-    if items.iter().any(|m| !m.reactions.is_empty()) {
-        draw_reaction_pills(ui, state, runtime, pal, thread, items);
-    }
     let failed_items: Vec<&DbMessage> = items
         .iter()
         .filter(|m| m.delivery_state == DELIVERY_FAILED)
@@ -8898,6 +8943,51 @@ fn draw_floating_hover_bar_and_reactions(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
 
+                        let e2ee_active = is_e2ee_thread_active(state, thread);
+                        let ui_lang = state.settings.ui_language.clone();
+                        let e2ee_unsupported_tip = crate::i18n::tr(
+                            &ui_lang,
+                            "Chưa hỗ trợ trong hội thoại mã hóa đầu cuối",
+                        );
+
+                        let react_tip = if e2ee_active {
+                            e2ee_unsupported_tip
+                        } else {
+                            crate::i18n::tr(&ui_lang, "Thả cảm xúc")
+                        };
+                        let react_btn = ui
+                            .add_enabled_ui(!e2ee_active, |ui| {
+                                icons::icon_button(
+                                    ui,
+                                    Vec2::splat(26.0),
+                                    14.0,
+                                    IconKind::Emoji,
+                                    if popover_open && !e2ee_active {
+                                        pal.accent_blue
+                                    } else {
+                                        pal.text_secondary
+                                    },
+                                    Color32::TRANSPARENT,
+                                    pal.hover_bg,
+                                    pal.selected_bg,
+                                    popover_open && !e2ee_active,
+                                    13.0,
+                                    react_tip,
+                                )
+                            })
+                            .inner
+                            .on_disabled_hover_text(react_tip);
+                        if !e2ee_active && react_btn.clicked() && !target.pop_id.is_empty() {
+                            just_toggled_popover = true;
+                            if popover_open {
+                                state.reaction_popover_msg_id = None;
+                                ctx.data_mut(|d| d.insert_temp(ext_open_id, false));
+                            } else {
+                                state.reaction_popover_msg_id = Some(target.pop_id.clone());
+                            }
+                        }
+
+
                         if !is_poll
                             && icons::icon_button(
                                 ui,
@@ -8963,13 +9053,6 @@ fn draw_floating_hover_bar_and_reactions(
                             }
                         }
 
-                        let e2ee_active = is_e2ee_thread_active(state, thread);
-                        let ui_lang = state.settings.ui_language.clone();
-                        let e2ee_unsupported_tip = crate::i18n::tr(
-                            &ui_lang,
-                            "Chưa hỗ trợ trong hội thoại mã hóa đầu cuối",
-                        );
-
                         if can_translate {
                             let tr_tip = if e2ee_active {
                                 e2ee_unsupported_tip
@@ -9002,9 +9085,10 @@ fn draw_floating_hover_bar_and_reactions(
                                 .on_disabled_hover_text(tr_tip);
                             if !e2ee_active {
                                 let tr_popup = egui::Popup::menu(&tr_btn).show(|ui| {
+                                    crate::ui::action_menu::configure(ui);
                                     if is_translated {
                                         if ui
-                                            .button(crate::i18n::tr(&ui_lang, "Ẩn bản dịch"))
+                                            .add(crate::ui::action_menu::item_button(IconKind::Translate, crate::i18n::tr(&ui_lang, "Ẩn bản dịch"), pal.text_primary))
                                             .clicked()
                                         {
                                             state.translated_messages.remove(&msg_key_for_tr);
@@ -9016,7 +9100,7 @@ fn draw_floating_hover_bar_and_reactions(
                                         ui.separator();
                                     }
                                     for &(code, label) in zalo_proto::SUPPORTED_TRANSLATE_LANGS {
-                                        if ui.button(label).clicked() {
+                                        if ui.add(crate::ui::action_menu::item_button(IconKind::Translate, label, pal.text_primary)).clicked() {
                                             trigger_translate_message(
                                                 state, runtime, thread, msg, code,
                                             );
@@ -9027,43 +9111,6 @@ fn draw_floating_hover_bar_and_reactions(
                                 if tr_popup.is_some() {
                                     more_open_now = true;
                                 }
-                            }
-                        }
-
-                        let react_tip = if e2ee_active {
-                            e2ee_unsupported_tip
-                        } else {
-                            crate::i18n::tr(&ui_lang, "Thả cảm xúc")
-                        };
-                        let react_btn = ui
-                            .add_enabled_ui(!e2ee_active, |ui| {
-                                icons::icon_button(
-                                    ui,
-                                    Vec2::splat(26.0),
-                                    14.0,
-                                    IconKind::Emoji,
-                                    if popover_open && !e2ee_active {
-                                        pal.accent_blue
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                    Color32::TRANSPARENT,
-                                    pal.hover_bg,
-                                    pal.selected_bg,
-                                    popover_open && !e2ee_active,
-                                    13.0,
-                                    react_tip,
-                                )
-                            })
-                            .inner
-                            .on_disabled_hover_text(react_tip);
-                        if !e2ee_active && react_btn.clicked() && !target.pop_id.is_empty() {
-                            just_toggled_popover = true;
-                            if popover_open {
-                                state.reaction_popover_msg_id = None;
-                                ctx.data_mut(|d| d.insert_temp(ext_open_id, false));
-                            } else {
-                                state.reaction_popover_msg_id = Some(target.pop_id.clone());
                             }
                         }
 
@@ -9384,263 +9431,6 @@ fn is_vector_reaction_kind(kind: &ReactionKind) -> bool {
     )
 }
 
-fn draw_reaction_pills(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    runtime: &RuntimeHandle,
-    pal: &ZaloPalette,
-    thread: &ThreadKey,
-    msgs: &[DbMessage],
-) {
-    let Some(primary) = msgs.first() else {
-        return;
-    };
-    let combined_msg;
-    let summary_msg: &DbMessage = if msgs.len() == 1 {
-        primary
-    } else {
-        let mut merged = primary.clone();
-        merged.reactions = msgs.iter().flat_map(|m| m.reactions.iter().cloned()).collect();
-        combined_msg = merged;
-        &combined_msg
-    };
-
-    ui.add_space(2.0);
-    let mut summary = aggregate_reactions(&summary_msg.reactions);
-    if primary.is_self {
-        summary.reverse();
-    }
-    let mut open_details = false;
-    let multi_select = state.multi_select_mode;
-    let draw_pills_content = |ui: &mut egui::Ui, state: &mut AppState, open_details: &mut bool| {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-        for (display_emoji, count) in summary {
-            let (wire_icon, self_reacted) =
-                resolve_wire_reaction_icon(summary_msg, &state.self_uid, &display_emoji);
-            let kind = ReactionKind::from_icon(&wire_icon);
-            let stroke = if self_reacted {
-                Stroke::new(1.25, pal.accent_blue)
-            } else {
-                Stroke::new(1.0, pal.border)
-            };
-            let text_color = if self_reacted {
-                pal.accent_blue
-            } else {
-                pal.text_secondary
-            };
-
-            let count_text = count.to_string();
-            let font = FontId::proportional(theme::scaled_size(11.5));
-            let galley = ui.painter().layout_no_wrap(count_text, font, text_color);
-            let icon_zone_w = 24.0;
-            let count_zone_w = galley.size().x + 12.0;
-            let pill_w = icon_zone_w + count_zone_w;
-            let pill_h = (22.0 * theme::current_font_scale().max(1.0))
-                .round()
-                .max(24.0);
-            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(pill_w, pill_h), Sense::hover());
-
-            let icon_rect = Rect::from_min_max(
-                pill_rect.min,
-                pos2(pill_rect.left() + icon_zone_w, pill_rect.bottom()),
-            );
-            let count_rect = Rect::from_min_max(
-                pos2(pill_rect.left() + icon_zone_w, pill_rect.top()),
-                pill_rect.max,
-            );
-
-            if ui.is_rect_visible(pill_rect) {
-                ui.painter()
-                    .rect_filled(pill_rect, CornerRadius::same(12), pal.reaction_bg);
-                if !multi_select && ui.rect_contains_pointer(icon_rect) {
-                    ui.painter().rect_filled(
-                        icon_rect,
-                        CornerRadius {
-                            nw: 12,
-                            sw: 12,
-                            ne: 0,
-                            se: 0,
-                        },
-                        pal.hover_bg,
-                    );
-                } else if !multi_select && ui.rect_contains_pointer(count_rect) {
-                    ui.painter().rect_filled(
-                        count_rect,
-                        CornerRadius {
-                            nw: 0,
-                            sw: 0,
-                            ne: 12,
-                            se: 12,
-                        },
-                        pal.hover_bg,
-                    );
-                }
-                ui.painter().rect_stroke(
-                    pill_rect,
-                    CornerRadius::same(12),
-                    stroke,
-                    StrokeKind::Inside,
-                );
-                ui.painter().vline(
-                    pill_rect.left() + icon_zone_w,
-                    (pill_rect.top() + 4.5)..=(pill_rect.bottom() - 4.5),
-                    Stroke::new(1.0, pal.border),
-                );
-                let icon_center = pos2(pill_rect.left() + icon_zone_w * 0.5, pill_rect.center().y);
-                if is_vector_reaction_kind(&kind) {
-                    icons::paint_reaction_icon(ui.painter(), icon_center, 7.0, kind);
-                } else if !icons::paint_extended_reaction_icon(
-                    ui.painter(),
-                    icon_center,
-                    7.5,
-                    &wire_icon,
-                ) && !icons::paint_extended_reaction_icon(
-                    ui.painter(),
-                    icon_center,
-                    7.5,
-                    &display_emoji,
-                ) {
-                    paint_emoji_texture_or_text(
-                        ui,
-                        state,
-                        icon_center,
-                        13.0,
-                        &display_emoji,
-                        pal.text_primary,
-                    );
-                }
-                let text_pos = pos2(
-                    count_rect.center().x - galley.size().x * 0.5,
-                    pill_rect.center().y - galley.size().y * 0.5,
-                );
-                ui.painter().galley(text_pos, galley, text_color);
-            }
-
-            if multi_select {
-                continue;
-            }
-
-            let lang = state.settings.ui_language.clone();
-            let reactors = state.reaction_reactor_names(summary_msg, &display_emoji);
-            let tip = reactors.join(", ");
-            let toggle_hint = if self_reacted {
-                crate::i18n::tr(&lang, "Nhấn để bỏ cảm xúc")
-            } else {
-                crate::i18n::tr(&lang, "Nhấn để thả cảm xúc")
-            };
-            let icon_tip = if tip.is_empty() {
-                toggle_hint.to_string()
-            } else {
-                format!("{toggle_hint}\n{tip}")
-            };
-            let count_tip = if tip.is_empty() {
-                crate::i18n::tr(&lang, "Xem chi tiết cảm xúc").to_string()
-            } else {
-                format!("{} ({count})\n{tip}", crate::i18n::tr(&lang, "Xem chi tiết"))
-            };
-
-            let e2ee_active = is_e2ee_thread_active(state, thread);
-            let icon_resp = if e2ee_active {
-                ui.interact(
-                    icon_rect,
-                    ui.scope_id().with(("react_icon", primary.id, &display_emoji)),
-                    Sense::hover(),
-                )
-                .on_hover_text(crate::i18n::tr(
-                    &state.settings.ui_language,
-                    "Chưa hỗ trợ trong hội thoại mã hóa đầu cuối",
-                ))
-            } else {
-                ui.interact(
-                    icon_rect,
-                    ui.scope_id().with(("react_icon", primary.id, &display_emoji)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(icon_tip)
-            };
-            if !e2ee_active && icon_resp.clicked() {
-                let target_msg = msgs
-                    .iter()
-                    .find(|m| {
-                        m.reactions.iter().any(|r| {
-                            r.uid == state.self_uid
-                                && crate::state::reaction_display_emoji(&r.icon) == display_emoji
-                        })
-                    })
-                    .unwrap_or(primary);
-                runtime.send(UiCommand::AddReaction {
-                    thread: thread.clone(),
-                    msg: target_msg.clone(),
-                    icon: if self_reacted { String::new() } else { wire_icon },
-                });
-            }
-
-            let count_resp = ui
-                .interact(
-                    count_rect,
-                    ui.scope_id().with(("react_cnt", primary.id, &display_emoji)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(count_tip);
-            if count_resp.clicked() {
-                *open_details = true;
-            }
-        }
-    };
-    if primary.is_self {
-        ui.with_layout(Layout::right_to_left(Align::Center).with_main_wrap(true), |ui| {
-            draw_pills_content(ui, state, &mut open_details);
-        });
-    } else {
-        ui.horizontal(|ui| {
-            let lead_w = if multi_select { 58.0 } else { 32.0 };
-            ui.allocate_exact_size(Vec2::new(lead_w, 1.0), Sense::hover());
-            ui.horizontal_wrapped(|ui| {
-                draw_pills_content(ui, state, &mut open_details);
-            });
-        });
-    }
-
-    if open_details {
-        let lang = state.settings.ui_language.clone();
-        let total_reactions: usize = summary_msg
-            .reactions
-            .iter()
-            .map(|r| usize::try_from(r.count.max(1)).unwrap_or(1))
-            .sum();
-        let entries = summary_msg
-            .reactions
-            .iter()
-            .map(|r| {
-                let base_name = if r.uid == state.self_uid {
-                    crate::i18n::tr(&lang, "Bạn").to_string()
-                } else {
-                    state.user_display_label(&r.uid, "")
-                };
-                let display_name = if r.count > 1 {
-                    format!("{base_name} (×{})", r.count)
-                } else {
-                    base_name
-                };
-                ReactionDetailEntry {
-                    emoji: crate::state::reaction_display_emoji(&r.icon).to_string(),
-                    wire_icon: r.icon.clone(),
-                    uid: r.uid.clone(),
-                    display_name,
-                }
-            })
-            .collect();
-        state.modal = ModalKind::ReactionDetails {
-            title: format!("{} ({total_reactions})", crate::i18n::tr(&lang, "Cảm xúc")),
-            thread: thread.clone(),
-            msg_id: summary_msg.msg_id.clone(),
-            cli_msg_id: summary_msg.cli_msg_id.clone(),
-            entries,
-        };
-    }
-}
 
 fn draw_seen_avatars_row(
     ui: &mut egui::Ui,
@@ -9897,6 +9687,12 @@ fn measure_self_bubble_width(
     msg.delivery_state.hash(&mut hasher);
     msg.ttl.hash(&mut hasher);
     msg.is_starred.hash(&mut hasher);
+    for reaction in &msg.reactions {
+        reaction.uid.hash(&mut hasher);
+        reaction.icon.hash(&mut hasher);
+        reaction.count.hash(&mut hasher);
+        reaction.r_type.hash(&mut hasher);
+    }
     format_msg_ttl_badge(msg.ts, msg.ttl, ctx.now_ms).hash(&mut hasher);
     ctx.is_last_self.hash(&mut hasher);
     style.is_first_in_burst.hash(&mut hasher);
@@ -10178,8 +9974,9 @@ fn draw_bubble_box(
 ) -> egui::Response {
     let msg = ctx.msg;
     let is_recalled = msg.is_recalled || msg.msg_type == "chat.undo";
-    let ttl_badge =
-        (!is_recalled).then(|| format_msg_ttl_badge(msg.ts, msg.ttl, ctx.now_ms)).flatten();
+    let ttl_badge = (!is_recalled)
+        .then(|| format_msg_ttl_badge(msg.ts, msg.ttl, ctx.now_ms))
+        .flatten();
     let is_starred = !is_recalled && msg.is_starred;
 
     let item = BubbleItemContext {
@@ -10199,7 +9996,19 @@ fn draw_bubble_box(
             .show(ui, |ui| {
                 ui.set_max_width(style.max_bubble_w);
                 draw_sticker_content(ui, state, runtime, pal, &item);
-                if style.show_timestamp || ttl_badge.is_some() || is_starred {
+                if !is_recalled && !msg.reactions.is_empty() {
+                    draw_reaction_footer(
+                        ui,
+                        state,
+                        runtime,
+                        pal,
+                        ctx.thread,
+                        std::slice::from_ref(msg),
+                        true,
+                        ttl_badge.as_deref(),
+                        is_starred,
+                    );
+                } else if style.show_timestamp || ttl_badge.is_some() || is_starred {
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -10227,7 +10036,8 @@ fn draw_bubble_box(
         && att.description.trim() != "[GIF]";
 
     if is_edge_photo && !has_caption {
-        let stroke = bubble_highlight_stroke(pal, style.highlight_alpha, Stroke::new(1.0, pal.border));
+        let stroke =
+            bubble_highlight_stroke(pal, style.highlight_alpha, Stroke::new(1.0, pal.border));
         return Frame::new()
             .fill(if msg.is_self {
                 pal.bubble_self
@@ -10244,7 +10054,23 @@ fn draw_bubble_box(
                 } else {
                     draw_photo_content(ui, state, runtime, pal, &item, true);
                 }
-                if let Some(ttl_text) = &ttl_badge {
+                if !msg.reactions.is_empty() {
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(6, 4))
+                        .show(ui, |ui| {
+                            draw_reaction_footer(
+                                ui,
+                                state,
+                                runtime,
+                                pal,
+                                ctx.thread,
+                                std::slice::from_ref(msg),
+                                false,
+                                ttl_badge.as_deref(),
+                                is_starred,
+                            );
+                        });
+                } else if let Some(ttl_text) = &ttl_badge {
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);
@@ -10286,15 +10112,29 @@ fn draw_bubble_box(
                         pal.text_muted,
                     );
                     ui.add(
-                        Label::new(theme::regular("Đã chuyển tiếp", 11.0, pal.text_muted).italics())
-                            .selectable(false),
+                        Label::new(
+                            theme::regular("Đã chuyển tiếp", 11.0, pal.text_muted).italics(),
+                        )
+                        .selectable(false),
                     );
                 });
                 ui.add_space(2.0);
             }
             draw_urgency_banner_if_any(ui, pal, msg);
             draw_bubble_content(ui, state, runtime, pal, &item);
-            if style.show_timestamp || ttl_badge.is_some() || is_starred {
+            if !is_recalled && !msg.reactions.is_empty() {
+                draw_reaction_footer(
+                    ui,
+                    state,
+                    runtime,
+                    pal,
+                    ctx.thread,
+                    std::slice::from_ref(msg),
+                    true,
+                    ttl_badge.as_deref(),
+                    is_starred,
+                );
+            } else if style.show_timestamp || ttl_badge.is_some() || is_starred {
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -16468,920 +16308,6 @@ fn collect_known_mention_tokens(state: &AppState, thread: &ThreadKey) -> Vec<(St
     list
 }
 
-fn draw_message_context_menu(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    runtime: &RuntimeHandle,
-    item: &BubbleItemContext<'_>,
-    batch_msgs: &[DbMessage],
-) {
-    let thread = item.thread;
-    let msg = item.msg;
-    let att = item.att;
-    let now_ms = item.now_ms;
-    let batch: &[DbMessage] = if batch_msgs.is_empty() {
-        std::slice::from_ref(msg)
-    } else {
-        batch_msgs
-    };
-    let active_batch: Vec<DbMessage> = batch
-        .iter()
-        .filter(|m| !m.is_recalled && m.msg_type != "chat.undo")
-        .cloned()
-        .collect();
-    let is_recalled = msg.is_recalled || msg.msg_type == "chat.undo";
-    let is_poll = att.kind == AttachmentRenderKind::Poll
-        || msg.msg_type == "group.poll"
-        || msg.msg_type == "chat.poll";
-    let is_share_blocked = is_thread_share_blocked(state, thread);
-
-    let ui_lang = state.settings.ui_language.clone();
-    let e2ee_active = is_e2ee_thread_active(state, thread);
-    let e2ee_unsupported_tip = crate::i18n::tr(
-        &ui_lang,
-        "Chưa hỗ trợ trong hội thoại mã hóa đầu cuối",
-    );
-    if !is_recalled
-        && !is_poll
-        && ui.button(crate::i18n::tr(&ui_lang, "Trả lời")).clicked()
-    {
-        if let Some(draft) = state.active_draft_mut() {
-            draft.reply_to = Some(msg.clone());
-        }
-        let editor_id = composer_editor_id(thread);
-        ui.ctx().memory_mut(|m| m.request_focus(editor_id));
-        ui.close();
-    }
-
-    let text_payload = (!is_recalled
-        && !msg.content_text.trim().is_empty()
-        && !is_bubble_placeholder_text(&msg.content_text))
-    .then(|| msg.content_text.clone());
-    if ui
-        .add_enabled(
-            !is_share_blocked && text_payload.is_some(),
-            Button::new(crate::i18n::tr(&ui_lang, "Sao chép văn bản")),
-        )
-        .clicked()
-        && text_payload.is_some()
-    {
-        copy_styled_message_to_clipboard(ui.ctx(), msg);
-        ui.close();
-    }
-    if text_payload.is_some() {
-        let tr_key = db_msg_key(msg);
-        if !tr_key.is_empty()
-            && state.translated_messages.contains_key(&tr_key)
-            && ui
-                .button(crate::i18n::tr(&ui_lang, "Ẩn bản dịch"))
-                .clicked()
-        {
-            state.translated_messages.remove(&tr_key);
-            runtime.send(UiCommand::HideMessageTranslation(tr_key));
-            ui.close();
-        }
-        if e2ee_active {
-            ui.add_enabled(
-                false,
-                Button::new(crate::i18n::tr(&ui_lang, "Dịch văn bản")),
-            )
-            .on_disabled_hover_text(e2ee_unsupported_tip);
-        } else {
-            ui.menu_button(crate::i18n::tr(&ui_lang, "Dịch văn bản"), |ui| {
-                for &(code, label) in zalo_proto::SUPPORTED_TRANSLATE_LANGS {
-                    if ui.button(label).clicked() {
-                        trigger_translate_message(state, runtime, thread, msg, code);
-                        ui.close();
-                    }
-                }
-            });
-        }
-    }
-
-    if !is_recalled
-        && matches!(
-            att.kind,
-            AttachmentRenderKind::File
-                | AttachmentRenderKind::Video
-                | AttachmentRenderKind::Voice
-        )
-        && let Some(copy_file_cmd) =
-            copy_file_command_for_att(att, Some(best_msg_jump_id(msg)))
-        && ui
-            .add_enabled(
-                !is_share_blocked,
-                Button::new(crate::i18n::tr(&ui_lang, "Sao chép tệp")),
-            )
-            .clicked()
-    {
-        emit_sync_media_download_if_incoming(runtime, thread, msg);
-        runtime.send(copy_file_cmd);
-        ui.close();
-    }
-
-    if !is_recalled
-        && att.kind == AttachmentRenderKind::File
-        && !att.title.trim().is_empty()
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Sao chép tên tệp"))
-            .clicked()
-    {
-        ui.ctx().copy_text(att.title.trim().to_string());
-        state.show_toast(crate::i18n::tr(&ui_lang, "Đã sao chép tên tệp"), false);
-        ui.close();
-    }
-
-    let is_video_msg = !is_recalled
-        && !att.url.trim().is_empty()
-        && (att.kind == AttachmentRenderKind::Video
-            || (att.kind == AttachmentRenderKind::File && has_video_extension(&att.title)));
-    if is_video_msg {
-        let vid_name = resolve_video_filename(msg, att);
-        if ui.button(crate::i18n::tr(&ui_lang, "Phát video")).clicked() {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-            open_in_app_video_player(
-                state,
-                runtime,
-                best_msg_jump_id(msg),
-                att.url.clone(),
-                vid_name.clone(),
-            );
-            ui.close();
-        }
-        if ui
-            .button(crate::i18n::tr(&ui_lang, "Mở bằng ứng dụng ngoài"))
-            .clicked()
-        {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-            runtime.send(UiCommand::DownloadAndOpenFile {
-                url: att.url.clone(),
-                filename: vid_name,
-            });
-            ui.close();
-        }
-    }
-
-    if !is_recalled
-        && att.kind == AttachmentRenderKind::File
-        && !is_video_msg
-        && !att.url.trim().is_empty()
-    {
-        let fname = if !att.title.trim().is_empty() {
-            att.title.trim().to_string()
-        } else {
-            crate::i18n::tr(&ui_lang, "Tệp đính kèm").to_string()
-        };
-        if ui
-            .button(crate::i18n::tr(&ui_lang, "Xem trước tệp"))
-            .clicked()
-        {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-            runtime.send(UiCommand::OpenDocumentPreview {
-                url: att.url.clone(),
-                filename: fname.clone(),
-                title: fname.clone(),
-            });
-            ui.close();
-        }
-        if is_editable_text_filename(&fname)
-            && ui
-                .button(crate::i18n::tr(&ui_lang, "Mở trong trình soạn thảo"))
-                .clicked()
-        {
-            if let Some(local_path) = resolve_cached_media_path(state, &att.url) {
-                match std::fs::read(&local_path) {
-                    Ok(bytes) if bytes.len() <= 2_000_000 => {
-                        let content = String::from_utf8_lossy(&bytes).into_owned();
-                        state.text_file_editor = Some(TextFileEditorState {
-                            filename: fname,
-                            content,
-                            target_thread: Some(thread.clone()),
-                            source_path: Some(local_path),
-                        });
-                        state.modal = ModalKind::TextFileEditor;
-                    }
-                    Ok(_) => {
-                        state.show_toast(
-                            crate::i18n::tr(&ui_lang, "Tệp quá lớn để mở trong trình soạn thảo."),
-                            true,
-                        );
-                    }
-                    Err(_) => {
-                        state.show_toast(
-                            crate::i18n::tr(&ui_lang, "Không đọc được nội dung tệp văn bản."),
-                            true,
-                        );
-                    }
-                }
-            } else {
-                runtime.send(UiCommand::OpenTextFileAttachmentInEditor {
-                    url: att.url.clone(),
-                    msg_id: best_msg_jump_id(msg),
-                    thread: thread.clone(),
-                    filename: fname,
-                });
-            }
-            ui.close();
-        }
-    }
-
-    if !is_recalled && att.kind == AttachmentRenderKind::Voice && !att.url.trim().is_empty() {
-        let v2t_btn = ui
-            .add_enabled(
-                !e2ee_active,
-                Button::new(crate::i18n::tr(&ui_lang, "Chuyển văn bản")),
-            )
-            .on_disabled_hover_text(e2ee_unsupported_tip);
-        if !e2ee_active && v2t_btn.clicked() {
-            runtime.send(UiCommand::RequestVoiceToText {
-                thread: thread.clone(),
-                msg_id: best_msg_jump_id(msg),
-                url: att.url.clone(),
-            });
-            ui.close();
-        }
-    }
-
-    let first_url = if !is_recalled {
-        extract_first_inline_url(&msg.content_text).or_else(|| {
-            let u = att.url.trim();
-            (!u.is_empty()
-                && matches!(
-                    att.kind,
-                    AttachmentRenderKind::Link | AttachmentRenderKind::GroupInviteCard
-                ))
-            .then(|| normalize_url_scheme(u))
-        })
-    } else {
-        None
-    };
-    if let Some(link_url) = first_url.as_ref() {
-        if ui
-            .button(crate::i18n::tr(&ui_lang, "Sao chép liên kết"))
-            .clicked()
-        {
-            ui.ctx().copy_text(link_url.clone());
-            ui.close();
-        }
-        if ui
-            .button(crate::i18n::tr(&ui_lang, "Kiểm tra độ an toàn liên kết"))
-            .clicked()
-        {
-            runtime.send(UiCommand::ScanUrlSafety(link_url.clone()));
-            ui.close();
-        }
-    }
-
-    if !is_recalled && is_poll {
-        let pid = if att.poll_id > 0 {
-            att.poll_id
-        } else {
-            extract_poll_id_from_content(&msg.content_json)
-        };
-        if pid > 0
-            && state
-                .poll_details
-                .get(&pid)
-                .is_none_or(|p| can_view_poll_voters(p, &state.self_uid, item.now_ms))
-            && ui
-                .button(crate::i18n::tr(&ui_lang, "Xem người bình chọn"))
-                .clicked()
-        {
-            state.modal = ModalKind::PollVoters {
-                group_id: thread.thread_id.clone(),
-                poll_id: pid,
-            };
-            ui.close();
-        }
-    }
-
-    if !is_recalled
-        && matches!(
-            att.kind,
-            AttachmentRenderKind::Image | AttachmentRenderKind::Gif
-        )
-    {
-        if let Some(copy_img_cmd) =
-            copy_image_command_for_att(att, Some(best_msg_jump_id(msg)))
-            && ui
-                .add_enabled(
-                    !is_share_blocked,
-                    Button::new(crate::i18n::tr(&ui_lang, "Sao chép hình ảnh")),
-                )
-                .clicked()
-        {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-            runtime.send(copy_img_cmd);
-            ui.close();
-        }
-        if att.kind == AttachmentRenderKind::Gif
-            && let Some(copy_file_cmd) =
-                copy_file_command_for_att(att, Some(best_msg_jump_id(msg)))
-            && ui
-                .add_enabled(
-                    !is_share_blocked,
-                    Button::new(crate::i18n::tr(&ui_lang, "Sao chép tệp")),
-                )
-                .clicked()
-        {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-            runtime.send(copy_file_cmd);
-            ui.close();
-        }
-        if text_payload.is_some()
-            && ui
-                .add_enabled(
-                    !is_share_blocked,
-                    Button::new(crate::i18n::tr(&ui_lang, "Sao chép chú thích")),
-                )
-                .clicked()
-        {
-            copy_styled_message_to_clipboard(ui.ctx(), msg);
-            state.show_toast(
-                crate::i18n::tr(&ui_lang, "Đã sao chép văn bản"),
-                false,
-            );
-            ui.close();
-        }
-    }
-
-    if !is_recalled && att.kind == AttachmentRenderKind::Image {
-        let ocr_path = resolve_cached_media_path(state, preferred_full_url(att))
-            .or_else(|| resolve_cached_media_path(state, preferred_thumb_url(att)));
-        let fallback_url = {
-            let full = preferred_full_url(att).trim();
-            if !full.is_empty() {
-                full.to_string()
-            } else {
-                preferred_thumb_url(att).trim().to_string()
-            }
-        };
-        if (ocr_path.is_some() || !fallback_url.is_empty())
-            && ui.button(crate::i18n::tr(&ui_lang, "Nhận diện chữ")).clicked()
-        {
-            let label = if !att.title.trim().is_empty() {
-                att.title.trim().to_string()
-            } else {
-                crate::i18n::tr(&ui_lang, "Hình ảnh").to_string()
-            };
-            state.ocr_state = OcrResultState {
-                loading: true,
-                text: String::new(),
-                error: None,
-                source_label: label.clone(),
-                target_thread: Some(thread.clone()),
-            };
-            state.modal = ModalKind::OcrResult;
-            if let Some(path) = ocr_path {
-                runtime.send(UiCommand::RunImageOcrFromPath { path, label });
-            } else {
-                runtime.send(UiCommand::RunImageOcrFromUrl {
-                    url: fallback_url,
-                    msg_id: best_msg_jump_id(msg),
-                    thread: thread.clone(),
-                    label,
-                });
-            }
-            ui.close();
-        }
-    }
-
-    let save_url = if !is_recalled
-        && matches!(
-            att.kind,
-            AttachmentRenderKind::Image
-                | AttachmentRenderKind::Gif
-                | AttachmentRenderKind::Video
-                | AttachmentRenderKind::File
-                | AttachmentRenderKind::Voice
-                | AttachmentRenderKind::Sticker
-        ) {
-        let u = preferred_full_url(att);
-        if !u.is_empty() {
-            Some(u.to_string())
-        } else if att.kind == AttachmentRenderKind::Sticker && att.sticker_id > 0 {
-            state
-                .resolve_sticker_detail(att.sticker_id)
-                .map(crate::state::best_sticker_detail_url)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    if let Some(url) = save_url
-        && ui
-            .add_enabled(
-                !is_share_blocked,
-                Button::new(crate::i18n::tr(&ui_lang, "Lưu về máy...")),
-            )
-            .clicked()
-    {
-        if matches!(
-            att.kind,
-            AttachmentRenderKind::Image | AttachmentRenderKind::Video | AttachmentRenderKind::File
-        ) {
-            emit_sync_media_download_if_incoming(runtime, thread, msg);
-        }
-        let default_filename = if att.kind == AttachmentRenderKind::Video {
-            resolve_video_filename(msg, att)
-        } else if !att.title.trim().is_empty() {
-            att.title.trim().to_string()
-        } else {
-            url.split('?')
-                .next()
-                .and_then(|p| p.rsplit('/').next())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("tep_dinh_kem")
-                .to_string()
-        };
-        runtime.send(UiCommand::PickAndSaveMedia {
-            url,
-            default_filename,
-        });
-        ui.close();
-    }
-
-    if ui
-        .add_enabled(
-            !is_share_blocked && !active_batch.is_empty(),
-            Button::new(crate::i18n::tr(&ui_lang, "Chuyển tiếp")),
-        )
-        .clicked()
-    {
-        if active_batch.len() > 1 {
-            state.modal = ModalKind::ForwardMessages {
-                msgs: active_batch.clone(),
-                search: String::new(),
-                selected_targets: Vec::new(),
-                comment: String::new(),
-            };
-        } else {
-            state.modal = ModalKind::ForwardMessage {
-                msg: msg.clone(),
-                search: String::new(),
-                selected_targets: Vec::new(),
-                comment: String::new(),
-            };
-        }
-        ui.close();
-    }
-
-    if !is_share_blocked
-        && !is_recalled
-        && !matches!(att.kind, AttachmentRenderKind::Deleted)
-    {
-        ui.menu_button(
-            crate::i18n::tr(&ui_lang, "Chuyển tiếp kèm trích dẫn"),
-            |ui| {
-            let pal = theme::resolve_palette(
-                state.theme,
-                state.settings.accent_preset,
-                state.settings.high_contrast_override,
-            );
-            let comment_id = Id::unique(("fwd_quote_comment", &msg.msg_id, &msg.cli_msg_id));
-            let urgent_id = Id::unique(("fwd_quote_urgent", &msg.msg_id, &msg.cli_msg_id));
-            let mut comment = ui
-                .ctx()
-                .data(|d| d.get_temp::<String>(comment_id).unwrap_or_default());
-            let mut urgent = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(urgent_id).unwrap_or(false));
-            ui.set_min_width(240.0);
-            ui.add(
-                TextEdit::singleline(&mut comment)
-                    .hint_text(crate::i18n::tr(&ui_lang, "Lời nhắn kèm (tùy chọn)..."))
-                    .desired_width(220.0),
-            );
-            ui.checkbox(&mut urgent, crate::i18n::tr(&ui_lang, "Gửi khẩn cấp"));
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(comment_id, comment.clone());
-                d.insert_temp(urgent_id, urgent);
-            });
-            ui.separator();
-            let targets = collect_forward_target_conversations(state, thread);
-            if targets.is_empty() {
-                ui.label(theme::regular(
-                    crate::i18n::tr(&ui_lang, "Không có hội thoại khả dụng"),
-                    12.0,
-                    pal.text_muted,
-                ));
-            } else {
-                ScrollArea::vertical()
-                    .id_salt(("fwd_quote_targets", &msg.msg_id, &msg.cli_msg_id))
-                    .max_height(210.0)
-                    .show(ui, |ui| {
-                    for (tgt, label) in targets.into_iter().take(25) {
-                        if ui.button(label).clicked() {
-                            let clean_comment =
-                                (!comment.trim().is_empty()).then(|| comment.trim().to_string());
-                            runtime.send(UiCommand::ForwardMessageWithQuote {
-                                target_threads: vec![tgt],
-                                msg: Box::new(msg.clone()),
-                                comment: clean_comment,
-                                urgent,
-                            });
-                            ui.ctx().data_mut(|d| {
-                                d.remove_temp::<String>(comment_id);
-                                d.remove_temp::<bool>(urgent_id);
-                            });
-                            ui.close();
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    if !is_share_blocked && !is_recalled && att.kind == AttachmentRenderKind::Location {
-        ui.menu_button(
-            crate::i18n::tr(&ui_lang, "Chuyển tiếp vị trí nhanh"),
-            |ui| {
-            let pal = theme::resolve_palette(
-                state.theme,
-                state.settings.accent_preset,
-                state.settings.high_contrast_override,
-            );
-            let loc_info = extract_forward_location_info(msg, att);
-            let coords_valid = att.lat.is_some()
-                && att.lon.is_some()
-                && loc_info.lat.is_finite()
-                && loc_info.lon.is_finite()
-                && (-90.0..=90.0).contains(&loc_info.lat)
-                && (-180.0..=180.0).contains(&loc_info.lon);
-            if !coords_valid {
-                ui.label(theme::regular(
-                    crate::i18n::tr(&ui_lang, "Tọa độ vị trí không hợp lệ"),
-                    12.0,
-                    pal.danger_red,
-                ));
-            } else {
-                let targets = collect_forward_target_conversations(state, thread);
-                if targets.is_empty() {
-                    ui.label(theme::regular(
-                        crate::i18n::tr(&ui_lang, "Không có hội thoại khả dụng"),
-                        12.0,
-                        pal.text_muted,
-                    ));
-                } else {
-                    ScrollArea::vertical()
-                        .id_salt(("fwd_location_targets", &msg.msg_id, &msg.cli_msg_id))
-                        .max_height(220.0)
-                        .show(ui, |ui| {
-                        for (tgt, label) in targets.into_iter().take(25) {
-                            if ui.button(label).clicked() {
-                                runtime.send(UiCommand::ForwardLocationMessage {
-                                    target_threads: vec![tgt],
-                                    info: loc_info.clone(),
-                                    comment: None,
-                                });
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            }
-        });
-    }
-
-    let can_save_cloud = !is_share_blocked
-        && !active_batch.is_empty()
-        && !state.send2me_id.is_empty()
-        && thread.thread_id != state.send2me_id;
-    if can_save_cloud
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Lưu vào Cloud"))
-            .clicked()
-    {
-        runtime.send(UiCommand::ForwardMessagesBatch {
-            msgs: active_batch.clone(),
-            targets: vec![ThreadKey {
-                thread_id: state.send2me_id.clone(),
-                thread_type: ThreadType::User,
-            }],
-            comment: String::new(),
-        });
-        ui.close();
-    }
-
-    if !is_recalled
-        && !msg.is_deleted
-        && matches!(
-            att.kind,
-            AttachmentRenderKind::Image
-                | AttachmentRenderKind::Gif
-                | AttachmentRenderKind::Video
-                | AttachmentRenderKind::File
-                | AttachmentRenderKind::Voice
-        )
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Lưu lên zCloud"))
-            .clicked()
-    {
-        runtime.send(UiCommand::MigrateMessageToZCloud {
-            thread: thread.clone(),
-            msg: Box::new(msg.clone()),
-        });
-        ui.close();
-    }
-
-    if !is_recalled
-        && (text_payload.is_some() || att.kind == AttachmentRenderKind::Image)
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Tạo sản phẩm từ tin nhắn"))
-            .clicked()
-    {
-        state.catalog_mgr.edit_product_id = None;
-        state.catalog_mgr.form_name = text_payload
-            .as_deref()
-            .and_then(|t| t.lines().next())
-            .map(|l| l.trim().chars().take(60).collect())
-            .filter(|s: &String| !s.is_empty())
-            .unwrap_or_else(|| crate::i18n::tr(&ui_lang, "Sản phẩm mới").to_string());
-        state.catalog_mgr.form_price.clear();
-        state.catalog_mgr.form_desc = text_payload.clone().unwrap_or_default();
-        state.catalog_mgr.form_photo_paths.clear();
-        state.catalog_mgr.form_existing_photos.clear();
-        if att.kind == AttachmentRenderKind::Image {
-            let img_url = preferred_full_url(att);
-            if let Some(local_p) = resolve_cached_media_path(state, img_url) {
-                state.catalog_mgr.form_photo_paths.push(local_p);
-            } else if !img_url.trim().is_empty() {
-                state
-                    .catalog_mgr
-                    .form_existing_photos
-                    .push(img_url.to_string());
-            }
-        }
-        state.catalog_mgr.loading = true;
-        state.catalog_mgr.error = None;
-        runtime.send(UiCommand::LoadCatalogs);
-        state.modal = ModalKind::CatalogManager;
-        ui.close();
-    }
-
-    if !is_recalled
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Thông tin tin nhắn"))
-            .clicked()
-    {
-        open_message_info_modal(state, runtime, thread, msg);
-        ui.close();
-    }
-
-    let menu_perms = resolve_group_permissions(state, thread);
-    if !active_batch.is_empty() && menu_perms.can_pin {
-        let map_key = AppState::thread_map_key(&thread.thread_id, thread.thread_type);
-        let matching_pinned: Vec<PinnedTopicItem> = state
-            .pinned_topics_by_thread
-            .get(&map_key)
-            .map(|topics| {
-                topics
-                    .iter()
-                    .filter(|topic| {
-                        let (_, t_msg_id, _) = parse_pinned_topic_preview(topic);
-                        t_msg_id.as_deref().is_some_and(|tid| {
-                            active_batch.iter().any(|m| {
-                                (!m.msg_id.is_empty() && m.msg_id == tid)
-                                    || (!m.cli_msg_id.is_empty() && m.cli_msg_id == tid)
-                            })
-                        })
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        if !matching_pinned.is_empty() {
-            if ui
-                .button(crate::i18n::tr(&ui_lang, "Bỏ ghim tin nhắn"))
-                .clicked()
-            {
-                for t in matching_pinned {
-                    runtime.send(UiCommand::UnpinTopic {
-                        thread: thread.clone(),
-                        topic_id: t.id,
-                        topic_type: t.topic_type,
-                    });
-                }
-                ui.close();
-            }
-        } else {
-            let pin_btn = ui
-                .add_enabled(
-                    !e2ee_active,
-                    Button::new(crate::i18n::tr(&ui_lang, "Ghim tin nhắn")),
-                )
-                .on_disabled_hover_text(e2ee_unsupported_tip);
-            if !e2ee_active && pin_btn.clicked() {
-                for m in &active_batch {
-                    runtime.send(UiCommand::PinMessage {
-                        thread: thread.clone(),
-                        msg: m.clone(),
-                    });
-                }
-                ui.close();
-            }
-        }
-    }
-
-    if !active_batch.is_empty() {
-        let all_starred = active_batch.iter().all(|m| m.is_starred);
-        let star_label = if all_starred {
-            crate::i18n::tr(&ui_lang, "Bỏ đánh dấu quan trọng")
-        } else {
-            crate::i18n::tr(&ui_lang, "Đánh dấu tin quan trọng")
-        };
-        if ui.button(star_label).clicked() {
-            for m in &active_batch {
-                runtime.send(UiCommand::ToggleMessageStar {
-                    thread: thread.clone(),
-                    msg: m.clone(),
-                    starred: !all_starred,
-                });
-            }
-            ui.close();
-        }
-    }
-
-    if !is_recalled && menu_perms.can_create_post {
-        let rem_btn = ui
-            .add_enabled(
-                !e2ee_active,
-                Button::new(crate::i18n::tr(&ui_lang, "Tạo nhắc hẹn")),
-            )
-            .on_disabled_hover_text(e2ee_unsupported_tip);
-        if !e2ee_active && rem_btn.clicked() {
-            let seed = if !msg.content_text.trim().is_empty() {
-                msg.content_text.replace(['\r', '\n'], " ")
-            } else if !att.title.trim().is_empty() {
-                att.title.trim().to_string()
-            } else {
-                crate::i18n::tr(&ui_lang, "Nhắc hẹn").to_string()
-            };
-            let title: String = seed.trim().chars().take(96).collect();
-            state.modal = ModalKind::CreateBoardItem {
-                thread: thread.clone(),
-                is_reminder: true,
-                title,
-                hours_from_now: 1,
-                repeat: 0,
-                pin: false,
-                edit_topic_id: None,
-                date_str: Local::now().format("%d/%m/%Y").to_string(),
-                time_str: "09:00".to_string(),
-            };
-            ui.close();
-        }
-    }
-
-    if !is_recalled {
-        let todo_btn = ui
-            .add_enabled(
-                !e2ee_active,
-                Button::new(crate::i18n::tr(&ui_lang, "Tạo công việc")),
-            )
-            .on_disabled_hover_text(e2ee_unsupported_tip);
-        if !e2ee_active && todo_btn.clicked() {
-            let summary = if !msg.content_text.trim().is_empty() {
-                msg.content_text.trim().to_string()
-            } else if !att.title.trim().is_empty() {
-                att.title.trim().to_string()
-            } else {
-                attachment_fallback_label(&msg.msg_type).to_string()
-            };
-            let preview: String = summary
-                .replace(['\r', '\n'], " ")
-                .chars()
-                .take(120)
-                .collect();
-            let content: String = summary.chars().take(500).collect();
-            let tomorrow = Local::now() + chrono::Duration::days(1);
-            state.modal = ModalKind::CreateTodoFromMessage {
-                thread: thread.clone(),
-                msg_id: best_msg_jump_id(msg),
-                preview,
-                content,
-                assignee_uids: Vec::new(),
-                due_date_str: tomorrow.format("%d/%m/%Y").to_string(),
-                due_time_str: "09:00".to_string(),
-            };
-            ui.close();
-        }
-    }
-
-    if !item.is_popout
-        && !active_batch.is_empty()
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Chọn nhiều tin nhắn"))
-            .clicked()
-    {
-        state.multi_select_mode = true;
-        state.selected_msg_ids.clear();
-        for m in &active_batch {
-            state.selected_msg_ids.insert(db_msg_key(m));
-        }
-        if let Some(last) = active_batch.last() {
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(
-                    Id::unique(("multi_select_anchor", &thread.thread_id, thread.db_type())),
-                    Some(db_msg_key(last)),
-                );
-            });
-        }
-        ui.close();
-    }
-
-    ui.separator();
-
-    let recallable_batch: Vec<DbMessage> = active_batch
-        .iter()
-        .filter(|m| m.is_self && !m.msg_id.trim().is_empty() && (now_ms - m.ts) < RECALL_LIMIT_MS)
-        .cloned()
-        .collect();
-    if !recallable_batch.is_empty()
-        && ui.button(crate::i18n::tr(&ui_lang, "Thu hồi")).clicked()
-    {
-        if recallable_batch.len() > 1 {
-            runtime.send(UiCommand::UndoMessagesBatch {
-                thread: thread.clone(),
-                msgs: recallable_batch,
-            });
-        } else {
-            runtime.send(UiCommand::RecallMessage {
-                thread: thread.clone(),
-                msg: recallable_batch[0].clone(),
-            });
-        }
-        ui.close();
-    }
-
-    if ui
-        .button(crate::i18n::tr(&ui_lang, "Xóa chỉ ở phía tôi"))
-        .clicked()
-    {
-        if batch.len() > 1 {
-            runtime.send(UiCommand::DeleteMessagesBatch {
-                thread: thread.clone(),
-                msgs: batch.to_vec(),
-                only_me: true,
-            });
-        } else {
-            runtime.send(UiCommand::DeleteMessageForMe {
-                thread: thread.clone(),
-                msg: msg.clone(),
-            });
-        }
-        ui.close();
-    }
-
-    let is_group_owner_or_admin = thread.thread_type == ThreadType::Group
-        && state.groups.get(&thread.thread_id).is_some_and(|g| {
-            g.creator_id == state.self_uid || g.admin_ids.contains(&state.self_uid)
-        });
-    let non_self_active: Vec<DbMessage> = active_batch
-        .iter()
-        .filter(|m| !m.is_self)
-        .cloned()
-        .collect();
-    if is_group_owner_or_admin
-        && !non_self_active.is_empty()
-        && ui
-            .button(crate::i18n::tr(&ui_lang, "Xóa ở phía mọi người"))
-            .clicked()
-    {
-        runtime.send(UiCommand::DeleteMessagesBatch {
-            thread: thread.clone(),
-            msgs: non_self_active,
-            only_me: false,
-        });
-        ui.close();
-    }
-
-    if !is_recalled && !msg.is_self {
-        let target_uid = if !msg.uid_from.trim().is_empty() {
-            msg.uid_from.clone()
-        } else if thread.thread_type == ThreadType::User {
-            thread.thread_id.clone()
-        } else {
-            String::new()
-        };
-        if !target_uid.is_empty()
-            && target_uid != state.self_uid
-            && target_uid != state.send2me_id
-            && ui.button(crate::i18n::tr(&ui_lang, "Báo xấu")).clicked()
-        {
-            let display_name = state.user_display_label(&target_uid, &msg.sender_name);
-            state.modal = ModalKind::ReportAbuse {
-                target_uid,
-                display_name,
-            };
-            ui.close();
-        }
-    }
-}
 
 fn collect_forward_target_conversations(
     state: &AppState,

@@ -1,3 +1,4 @@
+pub(crate) mod action_menu;
 pub mod avatar;
 pub mod chat_view;
 pub mod contacts_view;

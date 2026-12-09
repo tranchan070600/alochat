@@ -9,3 +9,17 @@
 - [x] T007 Build and verify a new Windows release installer; record limitations.
 - [x] T008 Assess and implement pinned-chat drag reordering with durable per-account ordering.
 - [x] T009 Test pinned ordering, rerun affected regressions and review all four requests before delivering the final T007 build.
+
+## 1.0.3 follow-up
+
+- [x] T010 Add and verify active-tab reselect scrolling with preserved selection/draft and navigation restoration.
+- [x] T011 Refine the conversation context menu with aligned icons, grouped rows and unchanged actions/submenus; improve active-tab visibility and spacing.
+- [x] T012 Verify menu interactions and inspect synthetic renders in dark/light themes and constrained windows; run affected app regressions.
+- [x] T013 Review requirements and build/verify the local Windows 1.0.3 installer.
+
+## 1.0.4 density correction
+
+- [x] T014 Assess and fix excessive toolbar and conversation spacing; restore one-row filters while retaining narrow-width access.
+- [x] T015 Verify the reported layout and related interactions, review rendered variants, and build/validate the 1.0.4 installer.
+- [x] T016 Assess and fix message-menu hover retention; add consistent icon menu rows and put the reaction action first.
+- [x] T017 Place reaction pills at the bubble's lower-left and verify message actions/reactions before the final T015 package.

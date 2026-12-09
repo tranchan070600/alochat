@@ -198,8 +198,11 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
                     );
                 }
                 if msg_resp.clicked() {
+                    let reselected = state.nav_tab == NavTab::Messages;
                     state.nav_tab = NavTab::Messages;
-                    if let Some(prev) = state.previous_messages_thread.take() {
+                    if reselected {
+                        crate::ui::conversation_list::request_scroll_to_top(ui.ctx());
+                    } else if let Some(prev) = state.previous_messages_thread.take() {
                         let is_currently_cloud = state
                             .selected_thread
                             .as_ref()

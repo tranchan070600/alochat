@@ -10,3 +10,16 @@ Created: 2026-12-08. Requested outcome: fix chat-list collapse and composer focu
 - Keep filtering, hidden-chat restrictions, unread counts, context actions and file-drop targets usable.
 - Allow dragging a pinned conversation above/below another pinned conversation in both layouts. Save the custom order per local account across restarts and incoming messages; preserve selection, pin membership, unseen filtered pins and normal ordering of unpinned chats.
 - Verify with synthetic UI interactions and build a Windows release installer. Keep the running app untouched during automated testing; perform installation only when separately requested by the user. The user subsequently authorized installation and, after acceptance, committing and pushing to the fork's `feat/windows-support` branch.
+
+## 1.0.3 follow-up
+
+- Reselecting the active Messages navigation tab or an active primary conversation filter returns the conversation list to its beginning using the same action as the floating arrow. Preserve the selected chat, draft and filters. Switching from another navigation tab must keep the existing restore-conversation behavior. Support normal and avatar-only layouts.
+- Make the primary filter tab bar more distinct with a clear selected surface, consistent target heights/spacing and legible unread counts. Preserve translations, secondary filter menus and usability at narrow widths in both themes.
+- Refine the conversation context menu following the supplied Telegram reference: consistent vector icons beside actions, a clear icon/text/chevron grid, comfortable row spacing, grouped actions and distinct destructive actions. Preserve all existing commands, conditional entries, submenus, label toggles and confirmation dialogs. Apply equally to right-click and the row's more menu, including compact rows, dark/light themes and small windows.
+- Deliver a local 1.0.3 Windows installer after automated interaction checks and visual inspection of synthetic renders. Do not automatically install, commit or push this follow-up.
+
+## 1.0.4 density correction
+
+The user's 1.0.3 acceptance feedback supersedes the two-row toolbar layout: keep primary tabs and classification/more controls on one row, reduce vertical whitespace around search and filters, and tighten conversation-row gaps without shrinking avatars or removing actions. At narrow widths, keep secondary controls visible and make overflowing tabs reachable. Preserve the existing tab highlight, reselect-to-top and icon menus. Verify the revised density in both themes and provide a local 1.0.4 installer.
+
+The same release must include the user's subsequent message-level feedback: add icons and readable grouping to message context menus; keep the hover toolbar/menu usable while the pointer travels between them; put the reaction button first; and place reaction pills compactly at the lower-left inside the message bubble, following the supplied Telegram references. Preserve action permissions, submenus, confirmations, reaction toggling/details and readable timestamps, including media/album layouts.

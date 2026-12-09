@@ -37,6 +37,8 @@ pub enum IconKind {
     Reply,
     Forward,
     Trash,
+    ClearHistory,
+    Ban,
     Close,
     FileDoc,
     VideoPlay,
@@ -95,6 +97,7 @@ pub enum IconKind {
     Undo,
     Redo,
     Sparkles,
+    Star,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -207,6 +210,16 @@ pub fn paint_icon(painter: &Painter, center: Pos2, size: f32, kind: IconKind, co
         IconKind::Reply => paint_reply(&c),
         IconKind::Forward => paint_forward(&c),
         IconKind::Trash => paint_trash(&c),
+        IconKind::ClearHistory => {
+            c.seg((1.0, -1.0), (7.0, -8.0));
+            c.closed(&[(-2.0, -3.0), (4.0, 2.0), (0.0, 8.0), (-8.0, 3.0)]);
+            c.seg((-4.0, 1.0), (-6.0, 4.0));
+            c.seg((-1.0, 3.0), (-3.0, 6.0));
+        }
+        IconKind::Ban => {
+            c.circle_stroke((0.0, 0.0), 7.5);
+            c.seg((-5.2, -5.2), (5.2, 5.2));
+        }
         IconKind::Close => paint_close(&c),
         IconKind::FileDoc => paint_file_doc(&c),
         IconKind::VideoPlay => paint_video_play(&c),
@@ -279,6 +292,14 @@ pub fn paint_icon(painter: &Painter, center: Pos2, size: f32, kind: IconKind, co
         IconKind::Undo => paint_undo_redo(&c, true),
         IconKind::Redo => paint_undo_redo(&c, false),
         IconKind::Sparkles => paint_sparkles(&c),
+        IconKind::Star => {
+            let points: Vec<_> = (0..10).map(|i| {
+                let angle = -FRAC_PI_2 + i as f32 * PI / 5.0;
+                let radius = if i % 2 == 0 { 8.0 } else { 3.6 };
+                (angle.cos() * radius, angle.sin() * radius)
+            }).collect();
+            c.closed(&points);
+        }
     }
 }
 

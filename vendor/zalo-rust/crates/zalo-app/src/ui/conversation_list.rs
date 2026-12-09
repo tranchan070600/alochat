@@ -41,6 +41,10 @@ mod layout;
 #[path = "conversation_list/pinned_reorder.rs"]
 mod pinned_reorder;
 
+#[path = "conversation_list/action_menu.rs"]
+mod action_menu;
+use action_menu::draw_conv_action_menu;
+
 #[cfg(test)]
 #[path = "conversation_list/interaction_tests.rs"]
 mod interaction_tests;
@@ -230,7 +234,7 @@ fn recent_searches_synced_uid_id() -> egui::Id {
 }
 
 fn conv_row_height() -> f32 {
-    (68.0 * theme::current_font_scale().max(1.0)).min(82.0)
+    (60.0 * theme::current_font_scale().max(1.0)).min(82.0)
 }
 
 fn menu_frame(ui: &egui::Ui, pal: &ZaloPalette, dark: bool) -> Frame {
@@ -446,6 +450,11 @@ fn conv_filter_unread_count(state: &AppState, filter: ConvFilter, hidden_unlocke
         .sum()
 }
 
+pub(super) fn request_scroll_to_top(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(layout::top_id(), true));
+    ctx.request_repaint();
+}
+
 pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
     let pal = theme::resolve_palette(
         state.theme,
@@ -523,6 +532,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
             .data_mut(|d| d.remove_temp::<bool>(layout::top_id()))
             .unwrap_or(false)
         {
+            state.scroll_to_selected_conv = false;
             scroll_area = scroll_area.vertical_scroll_offset(0.0);
         }
         let scroll_output = scroll_area.show(ui, |ui| {
@@ -671,7 +681,8 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
                 }
             }
 
-            ui.add_space(4.0);
+            ui.add_space(2.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
             let row_h = conv_row_height();
             let row_avail_w = ui.available_width();
             for idx in main_indices {
@@ -1326,11 +1337,11 @@ fn draw_search_header(
     let mut search_has_focus = false;
     let mut enter_submitted = false;
     ui.allocate_ui_with_layout(
-        Vec2::new(ui.available_width(), 64.0),
+        Vec2::new(ui.available_width(), 44.0),
         Layout::left_to_right(Align::Center),
         |ui| {
             Frame::new()
-                .inner_margin(Margin::symmetric(12, 16))
+                .inner_margin(Margin::symmetric(12, 6))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         let avail_w = ui.available_width();
@@ -1596,9 +1607,10 @@ fn draw_filter_tabs(
     runtime: &RuntimeHandle,
     pal: &ZaloPalette,
 ) {
-    let mut extra_filter = ui
-        .ctx()
-        .data(|d| d.get_temp::<ConvExtraFilter>(conv_extra_filter_id()).unwrap_or_default());
+    let mut extra_filter = ui.ctx().data(|d| {
+        d.get_temp::<ConvExtraFilter>(conv_extra_filter_id())
+            .unwrap_or_default()
+    });
     if !state.settings.archived_chat_status {
         if state.conv_filter == ConvFilter::Other {
             state.conv_filter = ConvFilter::Priority;
@@ -1648,97 +1660,19 @@ fn draw_filter_tabs(
     } else {
         15.5
     };
-    let tab_px = theme::scaled_size(12.5).min(max_bar_font);
+    let tab_px = theme::scaled_size(13.0).min(max_bar_font);
     let dropdown_px = theme::scaled_size(12.0).min(max_bar_font - 0.5);
 
     let lang = state.settings.ui_language.clone();
     let dark = theme::resolve_dark_mode(state.theme);
     Frame::new()
-        .inner_margin(Margin::symmetric(horiz_pad, 4))
+        .inner_margin(Margin::symmetric(horiz_pad, 3))
         .show(ui, |ui| {
             let icon_box = 24.0;
             ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(if panel_w < 285.0 { 5.0 } else { 8.0 }, 4.0);
-
-                if filter_tab(
-                    ui,
-                    pal,
-                    tr(&lang, "Ưu tiên"),
-                    extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Priority,
-                    tab_px,
-                )
-                .clicked()
-                {
-                    state.conv_filter = ConvFilter::Priority;
-                    extra_filter = ConvExtraFilter::None;
-                }
-
-                if state.settings.archived_chat_status {
-                    let other_base = tr(&lang, "Khác");
-                    let other_label = if other_unread > 99 {
-                        format!("{other_base} (99+)")
-                    } else if other_unread > 0 {
-                        format!("{other_base} ({other_unread})")
-                    } else {
-                        other_base.to_string()
-                    };
-                    let mut other_resp = filter_tab(
-                        ui,
-                        pal,
-                        &other_label,
-                        extra_filter == ConvExtraFilter::None
-                            && state.conv_filter == ConvFilter::Other,
-                        tab_px,
-                    );
-                    if other_unread > 0 {
-                        other_resp = other_resp.on_hover_text(format!(
-                            "{} ({other_unread} {})",
-                            tr(&lang, "Hội thoại khác"),
-                            tr(&lang, "tin chưa đọc")
-                        ));
-                    }
-                    if other_resp.clicked() {
-                        state.conv_filter = ConvFilter::Other;
-                        extra_filter = ConvExtraFilter::None;
-                    }
-
-                    if filter_tab(
-                        ui,
-                        pal,
-                        tr(&lang, "Tất cả"),
-                        extra_filter == ConvExtraFilter::AllCombined,
-                        tab_px,
-                    )
-                    .clicked()
-                    {
-                        state.conv_filter = ConvFilter::Priority;
-                        extra_filter = ConvExtraFilter::AllCombined;
-                    }
-                }
-
-                let unread_base = tr(&lang, "Chưa đọc");
-                let unread_label = if unread_count > 99 {
-                    format!("{unread_base} (99+)")
-                } else if unread_count > 0 {
-                    format!("{unread_base} ({unread_count})")
-                } else {
-                    unread_base.to_string()
-                };
-                if filter_tab(
-                    ui,
-                    pal,
-                    &unread_label,
-                    extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Unread,
-                    tab_px,
-                )
-                .clicked()
-                {
-                    state.conv_filter = ConvFilter::Unread;
-                    extra_filter = ConvExtraFilter::None;
-                }
-
+            ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.set_height(32.0);
                     ui.spacing_mut().item_spacing.x = if panel_w < 285.0 { 3.0 } else { 5.0 };
 
                     let secondary_active = matches!(
@@ -1953,12 +1887,14 @@ fn draw_filter_tabs(
                         active_label.as_ref(),
                         active_labels.len(),
                         dropdown_px,
+                        panel_w < 390.0,
                     );
 
                     let label_crud_id = egui::Id::unique("label_popup_quick_crud");
-                    let mut crud = ui
-                        .ctx()
-                        .data(|d| d.get_temp::<LabelPopupQuickCrud>(label_crud_id).unwrap_or_default());
+                    let mut crud = ui.ctx().data(|d| {
+                        d.get_temp::<LabelPopupQuickCrud>(label_crud_id)
+                            .unwrap_or_default()
+                    });
 
                     Popup::menu(&label_btn_resp)
                         .frame(menu_frame(ui, pal, dark))
@@ -1995,8 +1931,7 @@ fn draw_filter_tabs(
                                             c,
                                         );
                                         for lid in ids {
-                                            let entry =
-                                                counts.entry(lid.clone()).or_insert((0, 0));
+                                            let entry = counts.entry(lid.clone()).or_insert((0, 0));
                                             entry.0 += 1;
                                             if c.unread_count > 0 && !c.is_muted {
                                                 entry.1 += c.unread_count.max(0);
@@ -2035,7 +1970,10 @@ fn draw_filter_tabs(
                                                 };
                                         }
                                         ui.painter().circle_filled(
-                                            Pos2::new(ui.cursor().min.x + 5.0, ui.cursor().min.y + 10.0),
+                                            Pos2::new(
+                                                ui.cursor().min.x + 5.0,
+                                                ui.cursor().min.y + 10.0,
+                                            ),
                                             4.5,
                                             swatch,
                                         );
@@ -2113,7 +2051,9 @@ fn draw_filter_tabs(
                                                         item.1 = i as i32;
                                                     }
                                                     runtime.send(
-                                                        UiCommand::ReorderConversationLabelsV2(order),
+                                                        UiCommand::ReorderConversationLabelsV2(
+                                                            order,
+                                                        ),
                                                     );
                                                 }
                                             }
@@ -2138,7 +2078,9 @@ fn draw_filter_tabs(
                                                 crud.emoji_input = lbl.emoji.clone();
                                                 crud.color_idx = QUICK_LABEL_COLORS
                                                     .iter()
-                                                    .position(|c| c.eq_ignore_ascii_case(&lbl.color))
+                                                    .position(|c| {
+                                                        c.eq_ignore_ascii_case(&lbl.color)
+                                                    })
                                                     .unwrap_or(0);
                                             }
                                             if icons::icon_button(
@@ -2161,9 +2103,7 @@ fn draw_filter_tabs(
                                                         lbl_num,
                                                     ]),
                                                 );
-                                                state
-                                                    .selected_label_ids
-                                                    .retain(|id| id != &lbl.id);
+                                                state.selected_label_ids.retain(|id| id != &lbl.id);
                                                 if state.selected_label_filter.as_deref()
                                                     == Some(lbl.id.as_str())
                                                 {
@@ -2187,8 +2127,8 @@ fn draw_filter_tabs(
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     for (ci, hex) in QUICK_LABEL_COLORS.iter().enumerate() {
                                         let c = parse_hex_color(hex, pal.accent_blue);
-                                        let (r, resp) =
-                                            ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                        let (r, resp) = ui
+                                            .allocate_exact_size(Vec2::splat(16.0), Sense::click());
                                         ui.painter().circle_filled(r.center(), 6.5, c);
                                         if crud.color_idx == ci {
                                             ui.painter().circle_stroke(
@@ -2197,9 +2137,7 @@ fn draw_filter_tabs(
                                                 Stroke::new(1.5, pal.text_primary),
                                             );
                                         }
-                                        if resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .clicked()
+                                        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                         {
                                             crud.color_idx = ci;
                                         }
@@ -2292,6 +2230,47 @@ fn draw_filter_tabs(
                             }
                         });
                     ui.ctx().data_mut(|d| d.insert_temp(label_crud_id, crud));
+
+                    // Keep secondary controls fixed while narrow tab strips scroll
+                    // horizontally instead of growing another toolbar row.
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), 32.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            Frame::new()
+                                .fill(pal.input_bg)
+                                .corner_radius(7)
+                                .inner_margin(Margin::same(2))
+                                .show(ui, |ui| {
+                                    egui::ScrollArea::horizontal()
+                                        .id_salt("conversation_primary_tabs")
+                                        .scroll_source(egui::scroll_area::ScrollSource {
+                                            drag: egui::scroll_area::DragScroll::Always,
+                                            ..Default::default()
+                                        })
+                                        .scroll_bar_visibility(
+                                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                        )
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 2.0;
+                                                ui.spacing_mut().button_padding =
+                                                    Vec2::new(5.0, 4.0);
+                                                ui.set_height(28.0);
+                                                draw_primary_filter_tabs(
+                                                    ui,
+                                                    state,
+                                                    pal,
+                                                    &mut extra_filter,
+                                                    (other_unread, unread_count),
+                                                    tab_px,
+                                                );
+                                            });
+                                        });
+                                });
+                        },
+                    );
                 });
             });
         });
@@ -2359,6 +2338,93 @@ fn draw_filter_tabs(
     ui.add_space(1.0);
 }
 
+fn draw_primary_filter_tabs(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    pal: &ZaloPalette,
+    extra_filter: &mut ConvExtraFilter,
+    counts: (i32, i32),
+    tab_px: f32,
+) {
+    let lang = state.settings.ui_language.clone();
+    let (other_unread, unread_count) = counts;
+    if filter_tab(
+        ui,
+        pal,
+        tr(&lang, "Ưu tiên"),
+        *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Priority,
+        tab_px,
+    )
+    .clicked()
+    {
+        state.conv_filter = ConvFilter::Priority;
+        *extra_filter = ConvExtraFilter::None;
+    }
+
+    if state.settings.archived_chat_status {
+        let other_base = tr(&lang, "Khác");
+        let other_label = if other_unread > 99 {
+            format!("{other_base} (99+)")
+        } else if other_unread > 0 {
+            format!("{other_base} ({other_unread})")
+        } else {
+            other_base.to_string()
+        };
+        let mut other_resp = filter_tab(
+            ui,
+            pal,
+            &other_label,
+            *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Other,
+            tab_px,
+        );
+        if other_unread > 0 {
+            other_resp = other_resp.on_hover_text(format!(
+                "{} ({other_unread} {})",
+                tr(&lang, "Hội thoại khác"),
+                tr(&lang, "tin chưa đọc")
+            ));
+        }
+        if other_resp.clicked() {
+            state.conv_filter = ConvFilter::Other;
+            *extra_filter = ConvExtraFilter::None;
+        }
+
+        if filter_tab(
+            ui,
+            pal,
+            tr(&lang, "Tất cả"),
+            *extra_filter == ConvExtraFilter::AllCombined,
+            tab_px,
+        )
+        .clicked()
+        {
+            state.conv_filter = ConvFilter::Priority;
+            *extra_filter = ConvExtraFilter::AllCombined;
+        }
+    }
+
+    let unread_base = tr(&lang, "Chưa đọc");
+    let unread_label = if unread_count > 99 {
+        format!("{unread_base} (99+)")
+    } else if unread_count > 0 {
+        format!("{unread_base} ({unread_count})")
+    } else {
+        unread_base.to_string()
+    };
+    if filter_tab(
+        ui,
+        pal,
+        &unread_label,
+        *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Unread,
+        tab_px,
+    )
+    .clicked()
+    {
+        state.conv_filter = ConvFilter::Unread;
+        *extra_filter = ConvExtraFilter::None;
+    }
+}
+
 fn draw_label_filter_button(
     ui: &mut egui::Ui,
     pal: &ZaloPalette,
@@ -2366,6 +2432,7 @@ fn draw_label_filter_button(
     active_label: Option<&ConversationLabel>,
     selected_count: usize,
     dropdown_px: f32,
+    icon_only: bool,
 ) -> egui::Response {
     let is_active = selected_count > 0 || active_label.is_some();
     let swatch = active_label.map(|l| parse_hex_color(&l.color, pal.accent_blue));
@@ -2379,11 +2446,40 @@ fn draw_label_filter_button(
         .map(|l| format!("{} {}", tr(lang, "Đang lọc:"), label_display_text(l)))
         .unwrap_or_else(|| {
             if selected_count > 1 {
-                format!("{} {selected_count} {}", tr(lang, "Đang lọc"), tr(lang, "phân loại"))
+                format!(
+                    "{} {selected_count} {}",
+                    tr(lang, "Đang lọc"),
+                    tr(lang, "phân loại")
+                )
             } else {
                 tr(lang, "Lọc theo phân loại").to_string()
             }
         });
+    if icon_only {
+        let response = icons::icon_button(
+            ui,
+            Vec2::splat(26.0),
+            17.0,
+            IconKind::Tag,
+            if is_active {
+                pal.accent_blue
+            } else {
+                pal.text_secondary
+            },
+            if is_active {
+                pal.selected_bg
+            } else {
+                Color32::TRANSPARENT
+            },
+            pal.hover_bg,
+            pal.selected_bg,
+            is_active,
+            6.0,
+            &label_tip,
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label_tip));
+        return response;
+    }
     let text_color = if is_active {
         pal.text_primary
     } else {
@@ -2427,8 +2523,13 @@ fn draw_label_filter_button(
         } else {
             Stroke::NONE
         };
-        ui.painter()
-            .rect(rect, CornerRadius::same(6), fill, stroke, StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(6),
+            fill,
+            stroke,
+            StrokeKind::Inside,
+        );
         let mut cursor_x = rect.left() + 8.0;
         if let Some(color) = swatch {
             ui.painter()
@@ -2680,7 +2781,7 @@ fn filter_tab(
     font_size: f32,
 ) -> egui::Response {
     let text_color = if selected {
-        pal.accent_blue
+        pal.text_primary
     } else {
         pal.text_secondary
     };
@@ -2690,13 +2791,25 @@ fn filter_tab(
         FontId::new(font_size, FontFamily::Proportional)
     };
     let text = RichText::new(label).font(font_id).color(text_color);
-    let resp = ui
-        .add(egui::Button::new(text).frame(false).min_size(Vec2::new(24.0, 24.0)))
-        .on_hover_cursor(CursorIcon::PointingHand);
+    let mut button = egui::Button::new(text)
+        .selected(selected)
+        .frame_when_inactive(false)
+        .corner_radius(6)
+        .min_size(Vec2::new(0.0, 28.0));
     if selected {
-        let y = resp.rect.bottom() - 1.0;
-        ui.painter()
-            .hline(resp.rect.x_range(), y, Stroke::new(2.0, pal.accent_blue));
+        button = button.fill(pal.selected_bg);
+    }
+    let resp = ui.add(button).on_hover_cursor(CursorIcon::PointingHand);
+    if selected {
+        let y = resp.rect.bottom() - 3.0;
+        ui.painter().hline(
+            resp.rect.left() + 8.0..=resp.rect.right() - 8.0,
+            y,
+            Stroke::new(2.0, pal.accent_blue),
+        );
+        if resp.clicked() {
+            request_scroll_to_top(ui.ctx());
+        }
     }
     resp
 }
@@ -4515,7 +4628,7 @@ fn draw_media_search_row(
 
     if ui.is_rect_visible(row_rect) {
         let bg_idx = ui.painter().add(egui::Shape::Noop);
-        let inner_rect = row_rect.shrink2(Vec2::new(12.0, 8.0));
+        let inner_rect = row_rect.shrink2(Vec2::new(12.0, 6.0));
 
         let mut row_ui = ui.new_child(
             UiBuilder::new()
@@ -5915,363 +6028,6 @@ fn draw_conversation_row_inner(
     (resp, row_clicked)
 }
 
-fn draw_conv_action_menu(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    runtime: &RuntimeHandle,
-    pal: &ZaloPalette,
-    conv: &DbConversation,
-    key: &ThreadKey,
-) {
-    let lang = state.settings.ui_language.clone();
-    let pin_label = if conv.is_pinned {
-        tr(&lang, "Bỏ ghim hội thoại")
-    } else {
-        tr(&lang, "Ghim hội thoại")
-    };
-    if ui.button(pin_label).clicked() {
-        runtime.send(UiCommand::SetPinned {
-            thread: key.clone(),
-            pinned: !conv.is_pinned,
-        });
-        ui.close();
-    }
-
-    if conv.is_muted {
-        if ui.button(tr(&lang, "Bật thông báo")).clicked() {
-            runtime.send(UiCommand::SetMuted {
-                thread: key.clone(),
-                muted: false,
-                duration: MuteDuration::Forever,
-            });
-            ui.close();
-        }
-    } else {
-        ui.menu_button(tr(&lang, "Tắt thông báo"), |ui| {
-            for (label, duration) in [
-                ("Trong 1 giờ", MuteDuration::OneHour),
-                ("Trong 4 giờ", MuteDuration::FourHours),
-                ("Cho đến 8:00 sáng", MuteDuration::Until8Am),
-                ("Cho đến khi mở lại", MuteDuration::Forever),
-            ] {
-                if ui.button(tr(&lang, label)).clicked() {
-                    runtime.send(UiCommand::SetMuted {
-                        thread: key.clone(),
-                        muted: true,
-                        duration,
-                    });
-                    ui.close();
-                }
-            }
-        });
-    }
-
-    SubMenuButton::new(tr(&lang, "Phân loại"))
-        .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside))
-        .ui(ui, |ui| {
-            if state.labels.is_empty() {
-                ui.label(theme::regular(
-                    tr(&lang, "Chưa có thẻ phân loại"),
-                    12.5,
-                    pal.text_muted,
-                ));
-            } else {
-                let assigned = if let Some(idx) = state.conversations.iter().position(|c| {
-                    c.thread_id == conv.thread_id && c.thread_type == conv.thread_type
-                }) {
-                    let c = &state.conversations[idx];
-                    cached_label_ids_for(&mut state.conv_label_ids_cache, c).to_vec()
-                } else {
-                    state.cached_conv_label_ids(conv).to_vec()
-                };
-                let labels = state.labels.clone();
-                for lbl in &labels {
-                    let has_lbl = assigned.iter().any(|id| id == &lbl.id);
-                    let swatch = parse_hex_color(&lbl.color, pal.accent_blue);
-                    let display_lbl = label_display_text(lbl);
-                    if label_menu_row(ui, pal, Some(swatch), &display_lbl, has_lbl).clicked() {
-                        let mut next = assigned.clone();
-                        if has_lbl {
-                            next.retain(|id| id != &lbl.id);
-                        } else {
-                            next.push(lbl.id.clone());
-                        }
-                        if let Some(c) = state.conversations.iter_mut().find(|c| {
-                            c.thread_id == conv.thread_id && c.thread_type == conv.thread_type
-                        }) {
-                            c.labels_json =
-                                serde_json::to_string(&next).unwrap_or_else(|_| "[]".to_string());
-                        }
-                        runtime.send(UiCommand::SetConversationLabels {
-                            thread: key.clone(),
-                            label_ids: next,
-                        });
-                    }
-                }
-            }
-            ui.separator();
-            if ui
-                .button(theme::regular(
-                    tr(&lang, "+ Quản lý nhãn phân loại"),
-                    13.0,
-                    pal.accent_blue,
-                ))
-                .clicked()
-            {
-                state.modal = ModalKind::LabelManager {
-                    editing_id: None,
-                    name_input: String::new(),
-                    emoji_input: String::new(),
-                    color_idx: 0,
-                };
-                ui.close();
-            }
-        });
-
-    let unread_label = if conv.unread_count > 0 {
-        tr(&lang, "Đánh dấu đã đọc")
-    } else {
-        tr(&lang, "Đánh dấu chưa đọc")
-    };
-    if ui.button(unread_label).clicked() {
-        runtime.send(UiCommand::MarkUnread {
-            thread: key.clone(),
-            unread: conv.unread_count == 0,
-        });
-        ui.close();
-    }
-
-    if ui.button(tr(&lang, "Mở cửa sổ riêng")).clicked() {
-        runtime.send(UiCommand::OpenPopoutThread(key.clone()));
-        ui.close();
-    }
-
-    if conv.thread_type == thread_type::USER
-        && !conv.is_cloud
-        && ui.button(tr(&lang, "Đổi tên gợi nhớ")).clicked()
-    {
-        let existing_alias = state
-            .users
-            .get(&conv.thread_id)
-            .map(|u| u.alias.clone())
-            .unwrap_or_default();
-        let current_name = state.resolve_sender_real_name(&conv.thread_id, &conv.title);
-        state.modal = ModalKind::AliasEdit {
-            uid: conv.thread_id.clone(),
-            current_name,
-            alias_input: existing_alias,
-        };
-        ui.close();
-    }
-
-    if conv.thread_type == thread_type::GROUP {
-        if ui.button(tr(&lang, "Xem thông tin")).clicked() {
-            select_thread(ui.ctx(), state, runtime, key.clone());
-            state.right_drawer_open = true;
-            ui.close();
-        }
-        if ui.button(tr(&lang, "Quản lý nhóm")).clicked() {
-            if state.groups.contains_key(&conv.thread_id) {
-                right_drawer::open_group_management(
-                    state,
-                    runtime,
-                    &conv.thread_id,
-                    GroupMgmtTab::Settings,
-                );
-            } else {
-                select_thread(ui.ctx(), state, runtime, key.clone());
-                state.right_drawer_open = true;
-                runtime.send(UiCommand::RefreshGroupInfo(conv.thread_id.clone()));
-            }
-            ui.close();
-        }
-    }
-
-    if !conv.is_cloud {
-        ui.menu_button(
-            format!(
-                "{} ({})",
-                tr(&lang, "Tin nhắn tự xóa"),
-                tr(&lang, format_ttl_label(conv.auto_delete_ttl))
-            ),
-            |ui| {
-                for &(ttl_ms, label) in TTL_OPTIONS {
-                    let selected = conv.auto_delete_ttl == ttl_ms
-                        || (ttl_ms == 0 && conv.auto_delete_ttl <= 0);
-                    if label_menu_row(ui, pal, None, tr(&lang, label), selected).clicked() {
-                        runtime.send(UiCommand::SetAutoDeleteTtl {
-                            thread: key.clone(),
-                            ttl_ms,
-                        });
-                        ui.close();
-                    }
-                }
-            },
-        );
-
-        let hide_label = if conv.is_hidden {
-            tr(&lang, "Hiện trò chuyện")
-        } else {
-            tr(&lang, "Ẩn trò chuyện")
-        };
-        if ui.button(hide_label).clicked() {
-            if !conv.is_hidden && state.hidden_pin_md5.is_none() {
-                state.modal = ModalKind::HiddenPinSetup {
-                    target_thread: Some(key.clone()),
-                    pin_input: String::new(),
-                    confirm_pin: String::new(),
-                    is_reset: false,
-                };
-            } else {
-                runtime.send(UiCommand::SetConversationHidden {
-                    thread: key.clone(),
-                    hidden: !conv.is_hidden,
-                });
-            }
-            ui.close();
-        }
-
-        if conv.is_archived || state.settings.archived_chat_status {
-            let archive_label = if conv.is_archived {
-                tr(&lang, "Chuyển về Ưu tiên")
-            } else {
-                tr(&lang, "Chuyển sang Khác")
-            };
-            if ui.button(archive_label).clicked() {
-                runtime.send(UiCommand::SetConversationArchived {
-                    thread: key.clone(),
-                    archived: !conv.is_archived,
-                });
-                ui.close();
-            }
-        }
-
-        let is_share_blocked = state.block_sharing_threads.contains(&conv.thread_id)
-            || conv
-                .thread_id
-                .strip_prefix('g')
-                .is_some_and(|stripped| state.block_sharing_threads.contains(stripped));
-        let share_label = if is_share_blocked {
-            tr(&lang, "Bỏ chặn chia sẻ")
-        } else {
-            tr(&lang, "Chặn chia sẻ")
-        };
-        if ui.button(share_label).clicked() {
-            runtime.send(UiCommand::SetBlockSharing {
-                thread: key.clone(),
-                blocked: !is_share_blocked,
-            });
-            ui.close();
-        }
-
-        if ui.button(tr(&lang, "Tạo nhắc hẹn")).clicked() {
-            let default_dt = Local::now() + Duration::hours(1);
-            state.modal = ModalKind::CreateBoardItem {
-                thread: key.clone(),
-                is_reminder: true,
-                title: String::new(),
-                hours_from_now: 1,
-                repeat: 0,
-                pin: false,
-                edit_topic_id: None,
-                date_str: default_dt.format("%d/%m/%Y").to_string(),
-                time_str: default_dt.format("%H:%M").to_string(),
-            };
-            ui.close();
-        }
-    }
-
-    if ui.button(tr(&lang, "Xuất lịch sử trò chuyện")).clicked() {
-        runtime.send(UiCommand::ExportThreadMessagesJson {
-            thread: key.clone(),
-        });
-        ui.close();
-    }
-
-    if !conv.is_cloud {
-        ui.separator();
-
-        if conv.thread_type == thread_type::USER {
-            let is_blocked = state
-                .users
-                .get(&conv.thread_id)
-                .is_some_and(|u| u.is_blocked)
-                || state.blocked_users.iter().any(|u| u.uid == conv.thread_id);
-            let block_label = if is_blocked {
-                tr(&lang, "Bỏ chặn người này")
-            } else {
-                tr(&lang, "Chặn người này")
-            };
-            if ui
-                .button(RichText::new(block_label).color(if is_blocked {
-                    pal.accent_blue
-                } else {
-                    pal.danger_red
-                }))
-                .clicked()
-            {
-                if is_blocked {
-                    runtime.send(UiCommand::UnblockUser(conv.thread_id.clone()));
-                } else {
-                    let name = state.user_display_label(&conv.thread_id, &conv.title);
-                    state.modal = ModalKind::Confirm(ConfirmAction::BlockUser {
-                        uid: conv.thread_id.clone(),
-                        name,
-                    });
-                }
-                ui.close();
-            }
-        } else if conv.thread_type == thread_type::GROUP {
-            let owner_must_transfer = state.groups.get(&conv.thread_id).is_some_and(|g| {
-                let is_owner = !state.self_uid.is_empty() && g.creator_id == state.self_uid;
-                let member_count = g
-                    .total_member
-                    .max(g.member_ids.len() as i32)
-                    .max(g.members.len() as i32);
-                is_owner && member_count > 1
-            });
-            if ui
-                .button(RichText::new(tr(&lang, "Rời nhóm")).color(pal.danger_red))
-                .clicked()
-            {
-                if owner_must_transfer {
-                    state.show_toast(
-                        tr(
-                            &lang,
-                            "Bạn đang là trưởng nhóm. Vui lòng chuyển quyền trưởng nhóm trước khi rời nhóm.",
-                        ),
-                        true,
-                    );
-                    right_drawer::open_group_management(
-                        state,
-                        runtime,
-                        &conv.thread_id,
-                        GroupMgmtTab::Members,
-                    );
-                } else {
-                    state.modal = ModalKind::Confirm(ConfirmAction::LeaveGroup {
-                        group_id: conv.thread_id.clone(),
-                        silent: false,
-                    });
-                }
-                ui.close();
-            }
-        }
-
-        if ui.button(tr(&lang, "Xóa lịch sử trò chuyện")).clicked() {
-            state.modal = ModalKind::Confirm(ConfirmAction::ClearHistory(key.clone()));
-            ui.close();
-        }
-
-        if ui
-            .button(RichText::new(tr(&lang, "Xóa hội thoại")).color(pal.danger_red))
-            .clicked()
-        {
-            state.modal = ModalKind::Confirm(ConfirmAction::DeleteConversation(key.clone()));
-            ui.close();
-        }
-    }
-}
 
 fn select_thread(
     ctx: &egui::Context,
