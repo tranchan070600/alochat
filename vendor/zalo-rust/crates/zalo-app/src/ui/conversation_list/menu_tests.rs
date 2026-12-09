@@ -72,7 +72,7 @@ fn menu_layout_is_readable_in_both_themes_and_compact_lists() {
         ("context-menu-dark", theme::ThemeMode::Dark, 344.0),
         ("context-menu-light", theme::ThemeMode::Light, 344.0),
         ("context-menu-compact", theme::ThemeMode::Dark, 80.0),
-        ("context-menu-narrow", theme::ThemeMode::Dark, 248.0),
+        ("context-menu-narrow", theme::ThemeMode::Dark, 320.0),
     ] {
         let mut h = Harness::new(12);
         h.state.theme = theme_mode;

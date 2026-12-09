@@ -119,7 +119,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
                     &self_avatar,
                     &self_name,
                     44.0,
-                    matches!(state.ws_status, WsConnectionStatus::Connected),
+                    false,
                     false,
                     pal.nav_rail_bg,
                 );
@@ -128,6 +128,17 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
                     22.0,
                     Stroke::new(1.5, Color32::from_white_alpha(190)),
                 );
+                // Paint the status badge last so its background separator
+                // masks the avatar border instead of being crossed by it.
+                if matches!(state.ws_status, WsConnectionStatus::Connected) {
+                    avatar::paint_online_indicator(
+                        ui,
+                        av_resp.rect,
+                        44.0,
+                        pal.online_green,
+                        pal.nav_rail_bg,
+                    );
+                }
                 av_resp.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, &self_name)
                 });

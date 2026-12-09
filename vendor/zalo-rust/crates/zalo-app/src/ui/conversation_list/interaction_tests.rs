@@ -9,6 +9,8 @@ mod density_tests;
 mod navigation_tests;
 #[path = "message_tests.rs"]
 mod message_tests;
+#[path = "panel_snap_tests.rs"]
+mod panel_snap_tests;
 #[path = "preview.rs"]
 mod preview;
 
@@ -26,6 +28,9 @@ struct Harness {
     active_nav_button: Option<Pos2>,
     screen_size: Vec2,
     preview: Option<preview::Capture>,
+    platform_commands: Vec<egui::OutputCommand>,
+    popout_thread: Option<ThreadKey>,
+    force_second_pass: bool,
 }
 
 impl Harness {
@@ -100,6 +105,9 @@ impl Harness {
             active_nav_button: None,
             screen_size: vec2(1100.0, 800.0),
             preview: None,
+            platform_commands: Vec::new(),
+            popout_thread: None,
+            force_second_pass: false,
         }
     }
 
@@ -112,18 +120,40 @@ impl Harness {
             ..Default::default()
         };
         let mut panel = Rect::NOTHING;
+        let mut discarded = false;
         let mut output = self.ctx.run_ui(raw, |ui| {
+            if let Some(thread) = &self.popout_thread {
+                crate::ui::chat_view::draw_popout_thread(
+                    ui,
+                    &mut self.state,
+                    &self.runtime,
+                    thread,
+                );
+                return;
+            }
             if self.show_nav {
                 crate::ui::nav_rail::draw(ui, &mut self.state, &self.runtime);
             }
-            let panel_id = ui.make_persistent_id("conv_list");
+            let available = ui.available_rect_before_wrap();
             draw(ui, &mut self.state, &self.runtime);
-            panel = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
-                .expect("conversation panel state")
-                .outer_rect;
+            // PanelState may intentionally retain the pre-drag size. Measure
+            // the space allocated this frame, including while a drag is held.
+            panel = Rect::from_min_max(
+                available.min,
+                pos2(ui.available_rect_before_wrap().left(), available.bottom()),
+            );
             crate::ui::chat_view::draw(ui, &mut self.state, &self.runtime);
+            if self.force_second_pass && !discarded {
+                ui.ctx()
+                    .request_discard("exercise panel snapping across layout passes");
+                discarded = true;
+            }
         });
+        if self.force_second_pass {
+            assert_eq!(output.platform_output.num_completed_passes, 2);
+        }
         self.panel = panel;
+        self.platform_commands = output.platform_output.commands.clone();
         self.text.clear();
         self.rects.clear();
         self.top_button = None;
@@ -262,16 +292,16 @@ fn panel_keeps_its_width_across_frames_with_long_status_text() {
         "panel grows from {initial} to {}",
         h.panel.width()
     );
-    h.drag_to(290.0);
+    h.drag_to(360.0);
     assert!(
-        (h.panel.width() - 290.0).abs() < 3.0,
+        (h.panel.width() - 360.0).abs() < 3.0,
         "resized width: {}",
         h.panel.width()
     );
 }
 
 #[test]
-fn dragging_list_to_avatar_width_stays_compact_and_can_expand_again() {
+fn dragging_list_snaps_between_avatar_and_readable_widths() {
     let mut h = Harness::new(4);
     h.settle();
     h.drag_to(80.0);
@@ -291,9 +321,54 @@ fn dragging_list_to_avatar_width_stays_compact_and_can_expand_again() {
             .any(|(text, rect)| text == "7" && rect.left() < h.panel.right()),
         "unread badge missing"
     );
-    h.drag_to(340.0);
-    assert!((h.panel.width() - 340.0).abs() < 3.0);
+    h.drag_to(100.0);
+    assert!(
+        (h.panel.width() - 320.0).abs() < 1.0,
+        "compact drag must snap to the readable minimum"
+    );
+    h.drag_to(80.0);
+    h.click(pos2(h.panel.center().x, h.panel.top() + 30.0));
+    h.settle();
+    assert!((h.panel.width() - 344.0).abs() < 1.0);
     h.title_center("Chat 00");
+    h.drag_to(360.0);
+    assert!(
+        (h.panel.width() - 360.0).abs() < 3.0,
+        "expanded list must remain resizable"
+    );
+}
+
+#[test]
+fn compact_panel_normalizes_saved_width_and_survives_window_resize() {
+    let mut h = Harness::new(4);
+    h.preview = Some(preview::Capture::default());
+    h.settle();
+    let _ = h.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let panel_id = ui.make_persistent_id("conv_list");
+        ui.ctx().data_mut(|d| {
+            d.insert_persisted(
+                panel_id,
+                egui::containers::panel::PanelState {
+                    outer_rect: Rect::from_min_size(Pos2::ZERO, vec2(210.0, 800.0)),
+                },
+            );
+        });
+    });
+    h.settle();
+    assert!(
+        (h.panel.width() - 76.0).abs() < 1.0,
+        "saved compact width should snap: {}",
+        h.panel.width()
+    );
+    for size in [vec2(1500.0, 900.0), vec2(820.0, 600.0)] {
+        h.screen_size = size;
+        h.settle();
+        assert!((h.panel.width() - 76.0).abs() < 1.0);
+    }
+    h.preview
+        .as_ref()
+        .unwrap()
+        .save("compact-panel-locked", h.screen_size);
 }
 
 #[test]

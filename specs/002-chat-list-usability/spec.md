@@ -23,3 +23,15 @@ Created: 2026-12-08. Requested outcome: fix chat-list collapse and composer focu
 The user's 1.0.3 acceptance feedback supersedes the two-row toolbar layout: keep primary tabs and classification/more controls on one row, reduce vertical whitespace around search and filters, and tighten conversation-row gaps without shrinking avatars or removing actions. At narrow widths, keep secondary controls visible and make overflowing tabs reachable. Preserve the existing tab highlight, reselect-to-top and icon menus. Verify the revised density in both themes and provide a local 1.0.4 installer.
 
 The same release must include the user's subsequent message-level feedback: add icons and readable grouping to message context menus; keep the hover toolbar/menu usable while the pointer travels between them; put the reaction button first; and place reaction pills compactly at the lower-left inside the message bubble, following the supplied Telegram references. Preserve action permissions, submenus, confirmations, reaction toggling/details and readable timestamps, including media/album layouts.
+
+## 1.0.6 focus and compact-width correction
+
+- Clicking free space in the message-history area focuses that conversation's composer, including a popout window. Preserve draft text and child interactions such as selecting/copying text, links, reactions, message menus and scrolling. Disabled composers and multi-select mode must not acquire typing focus.
+- Avatar-only conversation mode snaps to a fixed narrow width and cannot be widened by dragging. This supersedes the earlier drag-to-expand expectation. The existing search button explicitly reopens the full conversation list and focuses search; the expanded list remains resizable. Normalize compact widths saved by older releases and preserve the fixed layout across window-size changes.
+- Verify with real egui synthetic interactions and render captures, then prepare a local Windows installer.
+
+## 1.0.7 drag-to-snap correction
+
+The user's acceptance feedback supersedes 1.0.6's drag-to-reopen restriction. Full conversation rows must never be narrower than the readable minimum (320 logical px). Dragging below it snaps directly to the fixed 76px avatar rail; dragging outward from the rail snaps directly to the readable minimum, then allows normal resizing up to 440px. There must be no intermediate stretched-avatar state, including while holding or reversing a drag. Preserve explicit search expansion, selection/drafts and other row interactions. Verify the live rendered width on every input frame, not only persisted width after releasing the mouse.
+
+Also correct the top-left account avatar paint order: its border must stay behind the online indicator and its background-colored separator, with no line crossing the green dot.

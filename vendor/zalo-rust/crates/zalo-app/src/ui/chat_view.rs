@@ -1672,7 +1672,19 @@ fn draw_thread_surface(
     egui::CentralPanel::default()
         .frame(Frame::new().fill(pal.chat_bg))
         .show(ui, |ui| {
+            // Register below message widgets so text selection, links, media,
+            // menus and scroll drags keep ownership of their interactions.
+            let background = ui.interact(
+                ui.available_rect_before_wrap(),
+                ui.make_persistent_id(("message_history_background", thread_map_key, is_popout)),
+                Sense::click(),
+            );
             draw_messages(ui, state, runtime, pal, thread, thread_map_key, is_popout);
+            if background.clicked_by(egui::PointerButton::Primary) && editor_id != Id::NULL {
+                // The editor has already rendered. Focus now, before the next
+                // frame processes typing, rather than queueing a late request.
+                ui.ctx().memory_mut(|m| m.request_focus(editor_id));
+            }
         });
 
     if !is_popout {

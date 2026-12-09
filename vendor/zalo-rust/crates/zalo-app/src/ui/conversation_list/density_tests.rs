@@ -6,7 +6,7 @@ fn toolbar_and_chat_rows_stay_dense_at_different_widths() {
         ("density-wide-dark", theme::ThemeMode::Dark, 440.0),
         ("density-wide-light", theme::ThemeMode::Light, 440.0),
         ("density-default", theme::ThemeMode::Dark, 344.0),
-        ("density-narrow", theme::ThemeMode::Dark, 248.0),
+        ("density-narrow", theme::ThemeMode::Dark, 320.0),
     ] {
         let mut h = Harness::new(12);
         h.state.theme = mode;
@@ -95,7 +95,7 @@ fn narrow_toolbar_keeps_classification_and_overflow_tabs_usable() {
     h.state.settings.archived_chat_status = true;
     h.show_nav = true;
     h.settle();
-    h.drag_to(248.0);
+    h.drag_to(320.0);
     let tab_y = h
         .text
         .iter()

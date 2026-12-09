@@ -107,7 +107,7 @@ fn paint_circular_avatar_core(
     }
 }
 
-fn paint_online_indicator(
+pub(super) fn paint_online_indicator(
     ui: &egui::Ui,
     rect: Rect,
     diameter: f32,
