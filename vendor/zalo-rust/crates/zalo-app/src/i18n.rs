@@ -8,6 +8,10 @@ pub fn tr<'a>(lang: &str, vi: &'a str) -> &'a str {
     }
 
     match vi {
+        "Tùy chọn:" => "Custom:",
+        "Chọn màu tùy ý" => "Choose a custom color",
+        "Màu có sẵn" => "Preset color",
+        "Mã HEX cần 6 ký tự 0–9, A–F, ví dụ #12ABEF." => "HEX needs 6 characters (0–9, A–F), e.g. #12ABEF.",
         // Nav Rail & App Shell
         "Tin nhắn" => "Messages",
         "Danh bạ" => "Contacts",
@@ -251,6 +255,9 @@ pub fn tr<'a>(lang: &str, vi: &'a str) -> &'a str {
         "Đóng" => "Close",
         "Hủy" => "Cancel",
         "Thử lại" => "Retry",
+        "Tải GIF quá lâu. Vui lòng thử lại." => "GIF loading timed out. Please try again.",
+        "Không tải được GIF. Kiểm tra kết nối rồi thử lại." => "Could not load GIFs. Check your connection and try again.",
+        "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tải GIF." => "Your session has expired. Sign in again to load GIFs.",
         "Tin quan trọng" => "Important messages",
         "Tin nhắn đã đánh dấu" => "Starred messages",
         "Tin quan trọng (Server)" => "Important messages (Server)",

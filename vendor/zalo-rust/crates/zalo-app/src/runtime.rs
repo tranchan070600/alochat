@@ -1,5 +1,6 @@
 mod offline_checkpoint;
 mod conversation_selection;
+mod gif_requests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, SeekFrom};
@@ -26461,8 +26462,11 @@ async fn handle_authenticated_cmd(
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let items = client.get_gif_trending(0, 30).await.unwrap_or_default();
-                let _ = tx_clone.send(AppEvent::GifTrendingLoaded(items));
+                let event = match gif_requests::load(String::new(), 0, client.get_gif_trending(0, 30)).await {
+                    Ok(items) => AppEvent::GifTrendingLoaded(items),
+                    Err(error) => AppEvent::GifLoadFailed(error),
+                };
+                let _ = tx_clone.send(event);
                 ctx_clone.request_repaint();
             });
         }
@@ -26473,7 +26477,14 @@ async fn handle_authenticated_cmd(
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let items = client.get_gif_trending(offset, 30).await.unwrap_or_default();
+                let items = match gif_requests::load(String::new(), offset, client.get_gif_trending(offset, 30)).await {
+                    Ok(items) => items,
+                    Err(error) => {
+                        let _ = tx_clone.send(AppEvent::GifLoadFailed(error));
+                        ctx_clone.request_repaint();
+                        return;
+                    }
+                };
                 let has_more = items.len() >= 30;
                 let next_offset = offset.saturating_add(items.len() as u32);
                 offset_arc.store(next_offset, Ordering::Relaxed);
@@ -26490,8 +26501,11 @@ async fn handle_authenticated_cmd(
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let items = client.search_gif(&query, 0, 30).await.unwrap_or_default();
-                let _ = tx_clone.send(AppEvent::GifSearchResults { query, items });
+                let event = match gif_requests::load(query.clone(), 0, client.search_gif(&query, 0, 30)).await {
+                    Ok(items) => AppEvent::GifSearchResults { query, items },
+                    Err(error) => AppEvent::GifLoadFailed(error),
+                };
+                let _ = tx_clone.send(event);
                 ctx_clone.request_repaint();
             });
         }
@@ -26500,10 +26514,14 @@ async fn handle_authenticated_cmd(
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let items = client
-                    .search_gif(&query, offset, 30)
-                    .await
-                    .unwrap_or_default();
+                let items = match gif_requests::load(query.clone(), offset, client.search_gif(&query, offset, 30)).await {
+                    Ok(items) => items,
+                    Err(error) => {
+                        let _ = tx_clone.send(AppEvent::GifLoadFailed(error));
+                        ctx_clone.request_repaint();
+                        return;
+                    }
+                };
                 let has_more = items.len() >= 30;
                 let next_offset = offset.saturating_add(items.len() as u32);
                 let _ = tx_clone.send(AppEvent::GifSearchAppended {
@@ -35036,7 +35054,7 @@ async fn handle_authenticated_cmd(
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
                 let eff_limit = limit.max(20);
-                match client.get_giphy_gifs(cate_id, offset, eff_limit).await {
+                match gif_requests::load(format!("cat:{cate_id}"), offset, client.get_giphy_gifs(cate_id, offset, eff_limit)).await {
                     Ok(items) => {
                         let count = items.len() as u32;
                         let has_more = count >= eff_limit;
@@ -35047,17 +35065,8 @@ async fn handle_authenticated_cmd(
                             next_offset: offset + count,
                         });
                     }
-                    Err(err) => {
-                        let _ = tx_clone.send(AppEvent::GifSearchAppended {
-                            query: format!("cat:{cate_id}"),
-                            items: Vec::new(),
-                            has_more: false,
-                            next_offset: offset,
-                        });
-                        let _ = tx_clone.send(AppEvent::Toast {
-                            text: friendly_error_text("Không tải được GIF danh mục", &err),
-                            is_error: true,
-                        });
+                    Err(error) => {
+                        let _ = tx_clone.send(AppEvent::GifLoadFailed(error));
                     }
                 }
                 ctx_clone.request_repaint();

@@ -17,6 +17,9 @@ use crate::models::{
 
 const STICKER_DETAIL_CONCURRENCY: usize = 6;
 
+#[path = "stickers/gif_list.rs"]
+mod gif_list;
+
 impl ZaloClient {
     /// Suggests full sticker/GIF suggestions matching `keyword` (`/api/message/sticker/suggest/stickers`).
     pub async fn get_stickers_suggest_full(&self, keyword: &str) -> Result<StickerSuggestResponse> {
@@ -420,30 +423,8 @@ fn parse_sticker_suggest_response(mut val: serde_json::Value) -> Result<StickerS
     Ok(serde_json::from_value(val)?)
 }
 
-fn parse_gif_list(mut val: serde_json::Value) -> Result<Vec<GifItem>> {
-    if let Some(s) = val.as_str() {
-        let trimmed = s.trim();
-        if trimmed.is_empty() {
-            return Ok(Vec::new());
-        }
-        val = serde_json::from_str(trimmed)?;
-    }
-    if val.is_null() {
-        return Ok(Vec::new());
-    }
-    let arr_val = if val.is_array() {
-        val
-    } else if let Some(inner) = val
-        .get("gifs")
-        .or_else(|| val.get("items"))
-        .or_else(|| val.get("data"))
-        .cloned()
-    {
-        inner
-    } else {
-        return Ok(Vec::new());
-    };
-    parse_vec_lenient_from_value(arr_val)
+fn parse_gif_list(val: serde_json::Value) -> Result<Vec<GifItem>> {
+    gif_list::parse(val)
 }
 
 fn parse_sticker_suggest_keywords_response(
@@ -628,6 +609,16 @@ mod tests {
         assert_eq!(gifs.len(), 1);
         assert_eq!(gifs[0].id, "101");
         assert_eq!(gifs[0].width, 200);
+
+        let nested = parse_gif_list(serde_json::json!({"data_list": [{
+            "id": "cr7-test", "normal": {"url": "https://cdn.test/normal.gif", "width": 200, "height": 150},
+            "preview": {"url": "https://cdn.test/preview.gif", "width": 100, "height": 75},
+            "original": {"url": "https://cdn.test/original.gif", "width": 400, "height": 300}
+        }], "has_more": 0})).unwrap();
+        assert_eq!(nested.len(), 1, "GIPHY data_list must not become an empty search");
+        assert_eq!(nested[0].url, "https://cdn.test/normal.gif");
+        assert_eq!(nested[0].thumb, "https://cdn.test/preview.gif");
+        assert_eq!((nested[0].width, nested[0].height), (200, 150));
 
         assert!(parse_gif_list(serde_json::Value::String(String::new())).unwrap().is_empty());
 

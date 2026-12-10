@@ -58,6 +58,18 @@ User story: quickly switch between groups of chats from a left-hand folder colum
 - FR-F05: Preserve panel snapping and prevent action overlap at narrow widths. Always show folder names beneath their icons, including narrow windows and avatar-only conversation lists. Center and wrap long names, including unbroken names, and size each row to its text without clipping or overlap. Support both themes, enlarged text, keyboard activation and Vietnamese/English labels.
 - FR-F06: Drag folders directly within the rail to change their saved classification order. Show insertion feedback and scroll near the list edges. All/Manage remain fixed. A valid drop preserves the selected folder, open chat and draft, and uses the existing reorder API/persistence. Clicks still filter; cancelled, outside, same-position and fixed-control drops do not reorder or send commands.
 
+## Custom classification colors
+
+- FR-C01: Keep all eight existing preset colors, their order and one-click selection unchanged. Custom color controls are additive.
+- FR-C02: Both creation and editing support an opaque color picker, RGB channels (0–255) and a HEX field. Accept six-digit HEX with or without `#`, normalize saved values to `#RRGGBB`, and show a live preview.
+- FR-C03: Picker, RGB, HEX and preset selection stay synchronized. Incomplete/invalid HEX must remain editable, show clear feedback and disable Save; never silently save a fallback color.
+- FR-C04: Existing non-preset colors load correctly when editing. Save, cancel-edit, close and reopen must not leak a previous label's custom color into a new form. Reuse the existing add/update classification commands; preserve names, emoji, order and membership.
+- FR-C05: Controls and Save/Close remain reachable in short/narrow windows and both themes, including enlarged text. No new dependency, backend API or schema is required.
+
+## Composer bottom clipping
+
+Grow the composer upward when its placeholder/draft needs more space, maintaining an in-window editor and Send/Like target. Preserve typing/focus, manual resizing above the useful minimum, popouts and other composer actions. Long drafts remain internally scrollable rather than covering the whole message history. See `.specify/bugs/composer-bottom-clipping/assessment.md`.
+
 Acceptance: one click selects an existing folder and only its visible members appear; All restores the complete non-hidden list; draft remains unchanged; all folders and management stay reachable in a short window; creation/edit commands use existing classification handlers. Validate with production UI interactions and rendered captures, using synthetic accounts only. No installer, installation, commit or push is included in this request.
 
 ## Filter-tab unread emphasis

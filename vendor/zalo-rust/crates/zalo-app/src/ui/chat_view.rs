@@ -1,5 +1,7 @@
 #[path = "chat_view/header_layout.rs"]
 mod header_layout;
+#[path = "chat_view/composer_layout.rs"]
+mod composer_layout;
 
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
@@ -1542,11 +1544,12 @@ fn draw_thread_surface(
     } else {
         Id::unique("chat_composer")
     };
+    let composer_sizing = composer_layout::Sizing::new(ui, composer_panel_id, thread_map_key);
     let composer_resp = egui::Panel::bottom(composer_panel_id)
         .resizable(true)
         .default_size(state.composer_panel_height.clamp(64.0, 280.0))
-        .min_size(64.0)
-        .max_size(280.0)
+        .min_size(if !is_popout && state.multi_select_mode { 64.0 } else { composer_sizing.min })
+        .max_size(composer_sizing.max)
         .show_separator_line(true)
         .frame(
             Frame::new()
@@ -1558,7 +1561,7 @@ fn draw_thread_surface(
                 draw_multi_select_bar(ui, state, runtime, pal, thread);
                 (Id::NULL, None)
             } else {
-                draw_composer(ui, state, runtime, pal, thread, thread_map_key)
+                draw_composer(ui, state, runtime, pal, thread, thread_map_key, &composer_sizing)
             }
         });
 
@@ -6086,7 +6089,12 @@ fn draw_messages(
     let suppress_hover_during_scroll =
         scroll_delta_y.abs() > 1.0 && !prev_more_open && state.reaction_popover_msg_id.is_none();
     let active_target = if matches!(state.modal, ModalKind::None) && !suppress_hover_during_scroll {
-        next_hover_target.or_else(|| {
+        next_hover_target.filter(|target| {
+            // Let the current reaction owner process pointer-leave before a
+            // different message can replace its toolbar.
+            state.reaction_popover_msg_id.as_deref()
+                .is_none_or(|pop_id| target.pop_id == pop_id)
+        }).or_else(|| {
             let cached: Option<HoverActionTarget> = ui.ctx().data(|d| d.get_temp(hover_target_id));
             let cached = cached?;
             let pinned_by_reaction = state
@@ -9010,6 +9018,17 @@ fn draw_floating_hover_bar_and_reactions(
 
     let popover_open = !target.pop_id.is_empty()
         && state.reaction_popover_msg_id.as_deref() == Some(target.pop_id.as_str());
+    // A reaction update can grow the bubble footer. Keep the controls under
+    // the pointer until this strip closes instead of moving them with it.
+    let (anchor, pivot) = if popover_open {
+        ctx.data(|d| {
+            d.get_temp::<Option<Rect>>(Id::unique((
+                "chat_hover_bar_rect", thread_map_key, is_popout,
+            ))).flatten()
+        }).map_or((anchor, pivot), |rect| (rect.min, Align2::LEFT_TOP))
+    } else {
+        (anchor, pivot)
+    };
     let mut just_toggled_popover = false;
     let mut more_open_now = false;
     let ext_open_id = Id::unique(("reaction_ext_open", &target.pop_id, is_popout));
@@ -9290,7 +9309,9 @@ fn draw_floating_hover_bar_and_reactions(
         let needed_height = if ext_open { 86.0 } else { 46.0 };
         let space_above = bar_rect.top() - v_rect.top();
         let space_below = v_rect.bottom() - bar_rect.bottom();
-        let place_below = space_above < needed_height + 6.0 && space_below >= space_above;
+        // Reserve room for both rows when choosing the side. Expanding must
+        // not flip the popup across the bar and leave the pointer behind.
+        let place_below = space_above < 86.0 + 6.0 && space_below >= space_above;
         let (pop_y, pop_pivot) = if place_below {
             (
                 (bar_rect.bottom() + 6.0)
@@ -9351,8 +9372,6 @@ fn draw_floating_hover_bar_and_reactions(
                                         msg: msg.clone(),
                                         icon: (*wire).to_string(),
                                     });
-                                    state.reaction_popover_msg_id = None;
-                                    ext_open = false;
                                     clicked_reaction = true;
                                 }
                             }
@@ -9431,8 +9450,6 @@ fn draw_floating_hover_bar_and_reactions(
                                             msg: msg.clone(),
                                             icon: wire.to_string(),
                                         });
-                                        state.reaction_popover_msg_id = None;
-                                        ext_open = false;
                                         clicked_reaction = true;
                                     }
                                 }
@@ -9477,12 +9494,20 @@ fn draw_floating_hover_bar_and_reactions(
 
         ctx.data_mut(|d| d.insert_temp(ext_open_id, ext_open));
 
-        if !just_toggled_popover
-            && !clicked_reaction
-            && ctx.input(|i| i.pointer.primary_clicked())
-            && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
-            && !pop_resp.rect.contains(pos)
-            && !bar_rect.contains(pos)
+        // Include the small gap between the action bar and the reaction strip
+        // so moving into the strip cannot dismiss it before the first click.
+        let hover_region = pop_resp.rect.union(bar_rect).expand(4.0);
+        let pointer_left = ctx.input(|i| {
+            i.pointer.hover_pos().is_none_or(|pos| !hover_region.contains(pos))
+        });
+        let clicked_outside = ctx.input(|i| {
+            i.pointer.primary_clicked()
+                && i.pointer.interact_pos().is_some_and(|pos| {
+                    !pop_resp.rect.contains(pos) && !bar_rect.contains(pos)
+                })
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            || (!just_toggled_popover && !clicked_reaction && (pointer_left || clicked_outside))
         {
             state.reaction_popover_msg_id = None;
             ctx.data_mut(|d| d.insert_temp(ext_open_id, false));
@@ -17589,7 +17614,9 @@ fn draw_composer(
     pal: &ZaloPalette,
     thread: &ThreadKey,
     thread_map_key: &str,
+    sizing: &composer_layout::Sizing,
 ) -> (Id, Option<(usize, usize, String)>) {
+    let content_top = ui.cursor().top();
     let now_ms = Utc::now().timestamp_millis();
     if let Some(rec) = state.active_voice_recording.clone() {
         if rec.thread == *thread {
@@ -17632,19 +17659,31 @@ fn draw_composer(
     let editor_id = composer_editor_id(thread);
     let _ = state.active_draft_mut();
 
-    draw_composer_reply_bar(ui, state, runtime, pal, thread, now_ms);
-    draw_composer_link_preview_strip(ui, state, runtime, pal, thread, thread_map_key, now_ms);
-    draw_composer_suggestions_strip(ui, state, runtime, pal, thread, thread_map_key, now_ms);
-    draw_composer_attachments_strip(ui, state, runtime, pal, thread);
-    draw_composer_spellcheck_strip(ui, state, pal, thread, composer_editor_id(thread));
-    draw_composer_translate_suggest_banner(ui, state, pal, thread, editor_id);
+    let spacing_y = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ScrollArea::vertical()
+        .id_salt(("composer_optional_strips", thread_map_key))
+        .max_height(sizing.extras_budget())
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = spacing_y;
+            draw_composer_reply_bar(ui, state, runtime, pal, thread, now_ms);
+            draw_composer_link_preview_strip(ui, state, runtime, pal, thread, thread_map_key, now_ms);
+            draw_composer_suggestions_strip(ui, state, runtime, pal, thread, thread_map_key, now_ms);
+            draw_composer_attachments_strip(ui, state, runtime, pal, thread);
+            draw_composer_spellcheck_strip(ui, state, pal, thread, composer_editor_id(thread));
+            draw_composer_translate_suggest_banner(ui, state, pal, thread, editor_id);
+        });
+    ui.spacing_mut().item_spacing.y = spacing_y;
     let e2ee_active = is_e2ee_thread_active(state, thread);
+    let toolbar_top = ui.cursor().top();
     draw_composer_toolbar(ui, state, runtime, pal, thread, thread_map_key);
     if !e2ee_active && state.show_format_bar {
         draw_composer_format_bar(ui, state, pal, editor_id, thread_map_key);
     }
 
     ui.add_space(4.0);
+    let toolbar_height = ui.cursor().top() - toolbar_top;
 
     let pre_text = state
         .active_draft()
@@ -18004,26 +18043,29 @@ fn draw_composer(
     };
 
     let mut latest_sel_chars: Option<(usize, usize)> = None;
+    let editor_overhead = ui.cursor().top() - content_top;
+    let mut natural_editor_height = 56.0;
+    let editor_max_h = ui.available_height().clamp(1.0, 240.0);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         let action_btn_size = 42.0;
         // Reserve the send target even when the folder rail leaves a narrow chat pane.
         let editor_w =
             (ui.available_width() - action_btn_size - ui.spacing().item_spacing.x).max(1.0);
 
-        let editor_max_h = ui.available_height().clamp(56.0, 240.0);
         let editor_out = ui
             .allocate_ui_with_layout(
-                Vec2::new(editor_w, 0.0),
+                Vec2::new(editor_w, editor_max_h),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    ScrollArea::vertical()
+                    let scroll = ScrollArea::vertical()
                         .id_salt((
                             "composer_editor_scroll",
                             &thread.thread_id,
                             thread.db_type(),
                         ))
                         .max_height(editor_max_h)
+                        .min_scrolled_height(1.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             let markers = {
@@ -18041,6 +18083,8 @@ fn draw_composer(
                                     .layouter(&mut layouter)
                                     .show(ui);
                                 apply_requested_composer_focus(&out.response, thread);
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(Id::unique("test_composer_editor_clip"), ui.clip_rect()));
                                 let markers =
                                     composer_list_line_markers(&draft.text, &composer_styles);
                                 Some((out, markers))
@@ -18076,8 +18120,11 @@ fn draw_composer(
                                 }
                             }
                             Some(out)
-                        })
-                        .inner
+                        });
+                    natural_editor_height = scroll.inner.as_ref().map_or(scroll.content_size.y, |out| {
+                        out.response.rect.height().max(scroll.content_size.y)
+                    });
+                    scroll.inner
                 },
             )
             .inner;
@@ -18150,6 +18197,7 @@ fn draw_composer(
         }
     });
 
+    sizing.record(ui, editor_overhead, natural_editor_height, toolbar_height);
     if let Some(sel) = latest_sel_chars {
         ui.ctx().data_mut(|d| {
             d.insert_temp(Id::unique(("composer_last_sel", thread_map_key)), sel);
@@ -22831,6 +22879,7 @@ fn draw_picker_gif_tab(
 
         if search_resp.changed() {
             active_cate = None;
+            state.gif_error = None;
             state.gif_search_query = input_buf.clone();
             let q = input_buf.trim().to_string();
             if q.is_empty() {
@@ -22864,6 +22913,7 @@ fn draw_picker_gif_tab(
             || (search_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
         if do_search && !input_buf.trim().is_empty() {
             active_cate = None;
+            state.gif_error = None;
             let q = input_buf.trim().to_string();
             state.gif_search_query = q.clone();
             ui.ctx()
@@ -22911,6 +22961,7 @@ fn draw_picker_gif_tab(
                                 state.gif_search_query = format!("cat:{}", cat.id);
                                 state.gif_search_results.clear();
                                 state.gif_next_offset = 0;
+                                state.gif_error = None;
                                 state.gif_loading = true;
                                 runtime.send(UiCommand::LoadGiphyCategoryGifs {
                                     cate_id: cat.id,
@@ -22941,17 +22992,46 @@ fn draw_picker_gif_tab(
     };
     let fav_urls: HashSet<String> = state.gif_favorites.iter().map(|g| g.url.clone()).collect();
 
+    let load_error = state.gif_error.clone().filter(|error| {
+        (show_search || sub_tab == 0)
+            && error.query.trim() == state.gif_search_query.trim()
+    });
+
     ScrollArea::vertical()
         .id_salt("gif_picker_grid")
         .max_height(215.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            if let Some(error) = &load_error {
+                ui.label(theme::regular(crate::i18n::tr(&state.settings.ui_language, &error.message), 12.5, pal.danger_red));
+                let retry_label = crate::i18n::tr(&state.settings.ui_language, "Thử lại");
+                let retry = ui.button(retry_label);
+                retry.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, retry_label));
+                if retry.clicked() {
+                    state.gif_error = None;
+                    state.gif_loading = true;
+                    if let Some(cate_id) = active_cate {
+                        runtime.send(UiCommand::LoadGiphyCategoryGifs { cate_id, offset: error.offset, limit: 30 });
+                    } else if show_search {
+                        if error.offset == 0 {
+                            runtime.send(UiCommand::SearchGifs(error.query.clone()));
+                        } else {
+                            runtime.send(UiCommand::SearchGifWithOffset { query: error.query.clone(), offset: error.offset });
+                        }
+                    } else if error.offset == 0 {
+                        runtime.send(UiCommand::LoadGifTrending);
+                    } else {
+                        runtime.send(UiCommand::LoadMoreGifTrending);
+                    }
+                }
+                ui.add_space(6.0);
+            }
             if state.gif_loading && gifs.is_empty() && (show_search || sub_tab == 0) {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(theme::regular("Đang tải GIF...", 12.5, pal.text_muted));
                 });
-            } else if gifs.is_empty() {
+            } else if gifs.is_empty() && load_error.is_none() {
                 let empty_msg = if show_search {
                     "Không tìm thấy GIF phù hợp"
                 } else if sub_tab == 1 {
@@ -22986,6 +23066,8 @@ fn draw_picker_gif_tab(
                             false,
                         );
                         let (rect, mut resp) = ui.allocate_exact_size(tile_sz, Sense::click());
+                        let gif_label = format!("GIF {}", if gif.title.is_empty() { &gif.id } else { &gif.title });
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &gif_label));
                         ui.painter()
                             .rect_filled(rect, CornerRadius::same(8), pal.input_bg);
                         if let Some(tex) =
@@ -23112,6 +23194,7 @@ fn draw_picker_gif_tab(
                 });
 
                 let can_load_more = (show_search || sub_tab == 0)
+                    && load_error.is_none()
                     && (state.gif_has_more || (state.gif_next_offset == 0 && gifs.len() >= 30));
                 if can_load_more {
                     ui.add_space(8.0);

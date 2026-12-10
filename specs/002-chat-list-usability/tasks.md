@@ -86,3 +86,27 @@ Dependencies: T025 → T026 → T027 → T028 → T029. Reuse the active feature
 - [x] T046 Assess the contradictory phone/desktop status and reproduce automatic cancellation from queue saturation and closed input (`.specify/bugs/mobile-sync-false-cancelled/assessment.md`).
 - [x] T047 Preserve unique current-session batches, coalesce repeated statuses and separate explicit cancellation from internal/account/session errors.
 - [x] T048 Verify both failing-before/passing-after regressions and all affected sync checks (32 passed); record the original account-reproduction and installed-version limits in `.specify/bugs/mobile-sync-false-cancelled/test.md`.
+
+## Windows 1.0.11 delivery (user requested)
+
+- [x] T049 Build and package release 1.0.11 from the committed mobile-sync fix; verify source fingerprints, versions and packaged binary hashes (103 input fingerprints unchanged; release and package match).
+- [x] T050 Uninstall the registered old app, install 1.0.11 while preserving profile files, launch and verify a responsive window, then hand off for real-account sync testing (both installers exited 0; eight profile files unchanged; AloChat opened and responding).
+
+## Composer height and custom label colors
+
+- [x] T051 Reproduce the bottom-clipped editor, implement automatic upward sizing and verify narrow/short/popout/draft cases in `.specify/bugs/composer-bottom-clipping/` (four focused tests; actual clip bounds and renders verified).
+- [x] T052 Define FR-C01–C05 and the additive custom-color plan, explicitly retaining all eight presets.
+- [x] T053 Implement synchronized picker/RGB/HEX controls for label create/edit and invalid-input handling through the existing API commands.
+- [x] T054 Verify actual color editing, preset preservation, cancellation/reopening, command payloads and compact/scaled layouts; inspect both themes and reconcile against FR-C01–C05 (five focused tests; final affected UI suite: 78 passed).
+
+## GIF search follow-up
+
+- [x] T055 Assess empty GIF results against request/parser/UI code and available reference response contracts (data_list/nested media fixture failed before fix).
+- [x] T056 Fix confirmed parsing/request handling defects and expose retryable load failures separately from successful empty searches.
+- [x] T057 Verify GIF parsing, loading/error/retry and result selection with synthetic data; record real-service validation limits (six protocol tests and five app/runtime/decoding tests passed).
+
+## Repeated reactions and Windows 1.0.12 delivery
+
+- [x] T058 Keep quick/extended reaction strips open after clicks and close on pointer leave; verify actual pointer sequences and message-menu regressions (2 focused tests and 70 final UI interaction tests passed; `.specify/bugs/reaction-popover-repeat/`).
+- [x] T059 Build and package Windows 1.0.12 with composer sizing, additive custom colors, GIF search and repeated-reaction fixes; verify source fingerprints, versions and package hashes (14m22s build, 123 input hashes unchanged, Windows x64 setup and ZIP validated).
+- [x] T060 Uninstall the registered old version, install verified 1.0.12, confirm profile preservation and responsive startup, and hand off for user testing (both installers exited 0; all eight profile files unchanged; responsive AloChat window opened).

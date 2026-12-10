@@ -1,3 +1,6 @@
+#[path = "modals/label_color.rs"]
+mod label_color;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
@@ -9938,23 +9941,43 @@ fn draw_label_manager_modal(
         return false;
     };
 
+    let color_draft_id = egui::Id::unique((
+        "label_manager_color_draft",
+        ui.ctx().viewport_id(),
+        &state.self_uid,
+    ));
+    let mut color_draft = ui
+        .ctx()
+        .data(|d| d.get_temp::<label_color::ColorDraft>(color_draft_id))
+        .unwrap_or_else(|| {
+            label_color::ColorDraft::new(
+                LABEL_COLOR_PRESETS
+                    .get(*color_idx)
+                    .copied()
+                    .unwrap_or("#0068FF"),
+            )
+        });
     let lang = state.settings.ui_language.clone();
     let mut keep_open = true;
-    let resp = show_themed_modal(ui.ctx(), egui::Id::unique("modal_label_manager"), pal, |ui| {
-        let (max_w, max_body_h) = modal_bounds(ui.ctx(), 460.0);
-        ui.set_min_width(400.0_f32.min(max_w));
-        ui.set_max_width(max_w);
+    let resp = show_themed_modal(
+        ui.ctx(),
+        egui::Id::unique("modal_label_manager"),
+        pal,
+        |ui| {
+            let (max_w, max_body_h) = modal_bounds(ui.ctx(), 460.0);
+            ui.set_min_width(400.0_f32.min(max_w));
+            ui.set_max_width(max_w);
 
-        if draw_modal_header(ui, pal, &lang, tr(&lang, "Quản lý thẻ phân loại")) {
-            keep_open = false;
-        }
-        ui.add_space(10.0);
+            if draw_modal_header(ui, pal, &lang, tr(&lang, "Quản lý thẻ phân loại")) {
+                keep_open = false;
+            }
+            ui.add_space(10.0);
 
-        let custom_color_id = ui.make_persistent_id("label_manager_custom_color");
-        let mut custom_color = ui
-            .ctx()
-            .data(|d| d.get_temp::<Option<String>>(custom_color_id).unwrap_or(None));
-
+            ScrollArea::vertical()
+            .id_salt("label_manager_body")
+            .max_height(max_body_h.min((ui.ctx().content_rect().height() - 160.0 * theme::current_font_scale()).max(40.0)))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
         ScrollArea::vertical()
             .id_salt("label_manager_list")
             .max_height((max_body_h - 150.0).clamp(130.0, 210.0))
@@ -10036,7 +10059,7 @@ fn draw_label_manager_modal(
                                                         *editing_id = None;
                                                         name_input.clear();
                                                         emoji_input.clear();
-                                                        custom_color = None;
+                                                        color_draft = label_color::ColorDraft::new(LABEL_COLOR_PRESETS.get(*color_idx).copied().unwrap_or("#0068FF"));
                                                     }
                                                     ui.ctx().data_mut(|d| {
                                                         d.insert_temp(
@@ -10067,15 +10090,9 @@ fn draw_label_manager_modal(
                                                 *editing_id = Some(lbl.id.clone());
                                                 *name_input = lbl.text.clone();
                                                 *emoji_input = lbl.emoji.clone();
-                                                if let Some(pos) = LABEL_COLOR_PRESETS
-                                                    .iter()
-                                                    .position(|c| c.eq_ignore_ascii_case(&lbl.color))
-                                                {
-                                                    *color_idx = pos;
-                                                    custom_color = None;
-                                                } else {
-                                                    custom_color = Some(lbl.color.clone());
-                                                }
+                                                *color_idx = LABEL_COLOR_PRESETS.iter()
+                                                    .position(|c| c.eq_ignore_ascii_case(&lbl.color)).unwrap_or(0);
+                                                color_draft.set_hex(&lbl.color);
                                             }
                                             let can_down = idx + 1 < len;
                                             if icons::icon_button(
@@ -10196,120 +10213,123 @@ fn draw_label_manager_modal(
         });
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(tr(&lang, "Màu sắc:"))
-                    .size(theme::scaled_size(12.5))
-                    .color(pal.text_secondary),
-            );
-            if let Some(ref hex) = custom_color {
-                let color = parse_hex_color(hex, pal.accent_blue);
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                if ui.is_rect_visible(r) {
-                    ui.painter().circle_filled(r.center(), 8.0, color);
-                    ui.painter().circle_stroke(
-                        r.center(),
-                        10.0,
-                        Stroke::new(2.0, pal.text_primary),
-                    );
-                }
-            }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr(&lang, "Màu sắc:"))
+                .size(theme::scaled_size(12.5)).color(pal.text_secondary));
+            let chosen = color_draft.normalized();
             for (idx, hex) in LABEL_COLOR_PRESETS.iter().enumerate() {
                 let color = parse_hex_color(hex, pal.accent_blue);
-                let selected = custom_color.is_none() && *color_idx == idx;
+                let selected = chosen.as_deref() == Some(*hex);
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                 if ui.is_rect_visible(r) {
                     ui.painter().circle_filled(r.center(), 8.0, color);
                     if selected {
-                        ui.painter().circle_stroke(
-                            r.center(),
-                            10.0,
-                            Stroke::new(2.0, pal.text_primary),
-                        );
+                        ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(2.0, pal.text_primary));
                     }
                 }
-                if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                let label = format!("{} {hex}", tr(&lang, "Màu có sẵn"));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hex.to_string()).clicked() {
                     *color_idx = idx;
-                    custom_color = None;
+                    color_draft.set_hex(hex);
                 }
             }
+        });
+        ui.add_space(6.0);
+        color_draft.draw(ui, &lang, pal);
         });
 
-        ui.add_space(12.0);
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
-            let close_lbl = tr(&lang, "Đóng");
-            let close_btn = ui.button(close_lbl).on_hover_cursor(CursorIcon::PointingHand);
-            close_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, close_lbl));
-            if close_btn.clicked() {
-                keep_open = false;
-            }
-            let can_save = !name_input.trim().is_empty();
-            let save_label = if editing_id.is_some() {
-                tr(&lang, "Cập nhật")
-            } else {
-                tr(&lang, "Thêm thẻ")
-            };
-            let save_btn = theme::action_button(
-                ui,
-                can_save,
-                Button::new(theme::semibold(save_label, 13.0, Color32::WHITE))
-                    .fill(pal.primary_btn_bg),
-            );
-            save_btn.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, can_save, save_label)
-            });
-            if save_btn.clicked()
-                {
-                    let color = custom_color.clone().unwrap_or_else(|| {
-                        LABEL_COLOR_PRESETS
-                            .get(*color_idx)
-                            .copied()
-                            .unwrap_or("#0068FF")
-                            .to_string()
+            ui.add_space(12.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 34.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    let close_lbl = tr(&lang, "Đóng");
+                    let close_btn = ui
+                        .button(close_lbl)
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    close_btn.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, close_lbl)
                     });
-                    if let Some(id) = editing_id.take() {
-                        let offset = state
-                            .labels
-                            .iter()
-                            .position(|l| l.id == id)
-                            .unwrap_or(0) as i32;
-                        runtime.send(UiCommand::UpdateConversationLabelV2 {
-                            id,
-                            text: name_input.trim().to_string(),
-                            color,
-                            emoji: emoji_input.trim().to_string(),
-                            offset,
-                            add: Vec::new(),
-                            remove: Vec::new(),
-                        });
-                    } else {
-                        runtime.send(UiCommand::AddConversationLabelV2 {
-                            text: name_input.trim().to_string(),
-                            color,
-                            emoji: emoji_input.trim().to_string(),
-                            add: Vec::new(),
-                        });
+                    if close_btn.clicked() {
+                        keep_open = false;
                     }
-                    name_input.clear();
-                    emoji_input.clear();
-                    custom_color = None;
-                }
-                if editing_id.is_some() && ui.button(tr(&lang, "Hủy sửa")).clicked() {
-                    *editing_id = None;
-                    name_input.clear();
-                    emoji_input.clear();
-                    custom_color = None;
-                }
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(custom_color_id, custom_color));
-        });
+                    let can_save =
+                        !name_input.trim().is_empty() && color_draft.normalized().is_some();
+                    let save_label = if editing_id.is_some() {
+                        tr(&lang, "Cập nhật")
+                    } else {
+                        tr(&lang, "Thêm thẻ")
+                    };
+                    let save_btn = theme::action_button(
+                        ui,
+                        can_save,
+                        Button::new(theme::semibold(save_label, 13.0, Color32::WHITE))
+                            .fill(pal.primary_btn_bg),
+                    );
+                    save_btn.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, can_save, save_label)
+                    });
+                    if save_btn.clicked()
+                        && let Some(color) = color_draft.normalized()
+                    {
+                        if let Some(id) = editing_id.take() {
+                            let offset =
+                                state.labels.iter().position(|l| l.id == id).unwrap_or(0) as i32;
+                            runtime.send(UiCommand::UpdateConversationLabelV2 {
+                                id,
+                                text: name_input.trim().to_string(),
+                                color,
+                                emoji: emoji_input.trim().to_string(),
+                                offset,
+                                add: Vec::new(),
+                                remove: Vec::new(),
+                            });
+                        } else {
+                            runtime.send(UiCommand::AddConversationLabelV2 {
+                                text: name_input.trim().to_string(),
+                                color,
+                                emoji: emoji_input.trim().to_string(),
+                                add: Vec::new(),
+                            });
+                        }
+                        name_input.clear();
+                        emoji_input.clear();
+                        color_draft = label_color::ColorDraft::new(
+                            LABEL_COLOR_PRESETS
+                                .get(*color_idx)
+                                .copied()
+                                .unwrap_or("#0068FF"),
+                        );
+                    }
+                    if editing_id.is_some() && ui.button(tr(&lang, "Hủy sửa")).clicked() {
+                        *editing_id = None;
+                        name_input.clear();
+                        emoji_input.clear();
+                        color_draft = label_color::ColorDraft::new(
+                            LABEL_COLOR_PRESETS
+                                .get(*color_idx)
+                                .copied()
+                                .unwrap_or("#0068FF"),
+                        );
+                    }
+                },
+            );
+        },
+    );
 
     if resp.should_close() {
         keep_open = false;
     }
+    ui.ctx().data_mut(|d| {
+        if keep_open {
+            d.insert_temp(color_draft_id, color_draft);
+        } else {
+            d.remove::<label_color::ColorDraft>(color_draft_id);
+        }
+    });
     keep_open
 }
-
 
 fn setting_toggle(ui: &mut egui::Ui, enabled: bool, val: &mut i32, label: &str) -> bool {
     let mut b = *val != 0;

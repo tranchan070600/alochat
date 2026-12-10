@@ -15,6 +15,12 @@ mod panel_snap_tests;
 mod responsive_tests;
 #[path = "composer_menu_tests.rs"]
 mod composer_menu_tests;
+#[path = "composer_height_tests.rs"]
+mod composer_height_tests;
+#[path = "label_color_tests.rs"]
+mod label_color_tests;
+#[path = "gif_picker_tests.rs"]
+mod gif_picker_tests;
 #[path = "folder_tests.rs"]
 mod folder_tests;
 #[path = "preview.rs"]

@@ -1745,6 +1745,13 @@ pub struct ToastNotice {
     pub expires_at_ms: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct GifLoadFailure {
+    pub query: String,
+    pub offset: u32,
+    pub message: String,
+}
+
 pub struct AppState {
     pub theme: ThemeMode,
     pub settings: AppSettings,
@@ -1840,6 +1847,7 @@ pub struct AppState {
     pub gif_search_results: Vec<GifItem>,
     pub gif_search_query: String,
     pub gif_loading: bool,
+    pub gif_error: Option<GifLoadFailure>,
     pub suggested_stickers: Vec<StickerDetail>,
     pub suggested_gifs: Vec<GifItem>,
     pub last_suggest_keyword: String,
@@ -2121,6 +2129,7 @@ impl AppState {
             gif_search_results: Vec::new(),
             gif_search_query: String::new(),
             gif_loading: false,
+            gif_error: None,
             suggested_stickers: Vec::new(),
             suggested_gifs: Vec::new(),
             last_suggest_keyword: String::new(),
@@ -3205,6 +3214,7 @@ impl AppState {
         self.gif_trending.clear();
         self.gif_search_results.clear();
         self.gif_search_query.clear();
+        self.gif_error = None;
         self.gif_loading = false;
         self.suggested_stickers.clear();
         self.suggested_gifs.clear();
@@ -4574,6 +4584,7 @@ pub enum AppEvent {
     RecentEmojisLoaded(Vec<String>),
     FriendSuggestionsUpdated(Vec<RecommendedFriendItem>),
     GifTrendingLoaded(Vec<GifItem>),
+    GifLoadFailed(GifLoadFailure),
     GifSearchResults {
         query: String,
         items: Vec<GifItem>,

@@ -3,6 +3,8 @@ use zalo_store::{DbMessage, DbReaction};
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+#[path = "reaction_picker_tests.rs"]
+mod reaction_picker_tests;
 
 fn message(id: i64, text: &str, is_self: bool, count: i32) -> DbMessage {
     DbMessage {

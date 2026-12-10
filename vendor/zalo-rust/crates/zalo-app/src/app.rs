@@ -1403,14 +1403,24 @@ impl ZaloApp {
                     self.state.friend_suggestions = list;
                 }
                 AppEvent::GifTrendingLoaded(items) => {
-                    self.state.gif_loading = false;
-                    self.state.gif_has_more = items.len() >= 30;
-                    self.state.gif_next_offset = items.len() as u32;
+                    if self.state.gif_search_query.trim().is_empty() {
+                        self.state.gif_loading = false;
+                        self.state.gif_error = None;
+                        self.state.gif_has_more = items.len() >= 30;
+                        self.state.gif_next_offset = items.len() as u32;
+                    }
                     self.state.gif_trending = items;
+                }
+                AppEvent::GifLoadFailed(error) => {
+                    if self.state.gif_search_query.trim() == error.query.trim() {
+                        self.state.gif_loading = false;
+                        self.state.gif_error = Some(error);
+                    }
                 }
                 AppEvent::GifSearchResults { query, items } => {
                     if self.state.gif_search_query.trim() == query.trim() {
                         self.state.gif_loading = false;
+                        self.state.gif_error = None;
                         self.state.gif_has_more = items.len() >= 30;
                         self.state.gif_next_offset = items.len() as u32;
                         self.state.gif_search_results = items;
@@ -2216,9 +2226,12 @@ impl ZaloApp {
                     has_more,
                     next_offset,
                 } => {
-                    self.state.gif_loading = false;
-                    self.state.gif_has_more = has_more;
-                    self.state.gif_next_offset = next_offset;
+                    if self.state.gif_search_query.trim().is_empty() {
+                        self.state.gif_loading = false;
+                        self.state.gif_error = None;
+                        self.state.gif_has_more = has_more;
+                        self.state.gif_next_offset = next_offset;
+                    }
                     for item in items {
                         if !self
                             .state
@@ -2238,6 +2251,7 @@ impl ZaloApp {
                 } => {
                     if self.state.gif_search_query.trim() == query.trim() {
                         self.state.gif_loading = false;
+                        self.state.gif_error = None;
                         self.state.gif_has_more = has_more;
                         self.state.gif_next_offset = next_offset;
                         for item in items {
