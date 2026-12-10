@@ -13,6 +13,10 @@ mod message_tests;
 mod panel_snap_tests;
 #[path = "responsive_tests.rs"]
 mod responsive_tests;
+#[path = "composer_menu_tests.rs"]
+mod composer_menu_tests;
+#[path = "folder_tests.rs"]
+mod folder_tests;
 #[path = "preview.rs"]
 mod preview;
 
@@ -27,6 +31,8 @@ struct Harness {
     rects: Vec<(Rect, Color32)>,
     top_button: Option<Pos2>,
     show_nav: bool,
+    show_folders: bool,
+    show_modals: bool,
     active_nav_button: Option<Pos2>,
     screen_size: Vec2,
     preview: Option<preview::Capture>,
@@ -106,6 +112,8 @@ impl Harness {
             rects: vec![],
             top_button: None,
             show_nav: false,
+            show_folders: false,
+            show_modals: false,
             active_nav_button: None,
             screen_size: vec2(1100.0, 800.0),
             preview: None,
@@ -139,6 +147,9 @@ impl Harness {
             if self.show_nav {
                 crate::ui::nav_rail::draw(ui, &mut self.state, &self.runtime);
             }
+            if self.show_folders {
+                folders::draw(ui, &mut self.state, &self.runtime);
+            }
             let available = ui.available_rect_before_wrap();
             draw(ui, &mut self.state, &self.runtime);
             // PanelState may intentionally retain the pre-drag size. Measure
@@ -148,6 +159,9 @@ impl Harness {
                 pos2(ui.available_rect_before_wrap().left(), available.bottom()),
             );
             crate::ui::chat_view::draw(ui, &mut self.state, &self.runtime);
+            if self.show_modals {
+                crate::ui::modals::draw(ui, &mut self.state, &self.runtime);
+            }
             if self.force_second_pass && !discarded {
                 ui.ctx()
                     .request_discard("exercise panel snapping across layout passes");
@@ -183,7 +197,7 @@ impl Harness {
             match shape {
                 Shape::Text(s) => text.push((
                     s.galley.job.text.clone(),
-                    Rect::from_min_size(s.pos, s.galley.size()),
+                    s.galley.rect.translate(s.pos.to_vec2()),
                 )),
                 Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, text)),
                 _ => {}

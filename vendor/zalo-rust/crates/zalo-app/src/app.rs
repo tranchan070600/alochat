@@ -6613,6 +6613,12 @@ impl eframe::App for ZaloApp {
 
         self.update_debounced_spell_check(ctx, now_ms);
 
+        // A failed visible avatar/image must retry even when the user leaves
+        // the window idle instead of selecting another conversation.
+        if let Some(delay) = self.state.next_image_retry_delay(now_ms) {
+            ctx.request_repaint_after(delay);
+        }
+
         if now_ms - self.last_geometry_check_ms >= 1_500 {
             self.last_geometry_check_ms = now_ms;
             self.save_current_geometry(ctx);
@@ -6736,6 +6742,7 @@ impl eframe::App for ZaloApp {
                         && self.state.right_drawer_open
                         && self.state.selected_thread.is_some();
                     if !narrow_with_drawer {
+                        ui::conversation_list::folders::draw(ui, &mut self.state, &self.runtime);
                         ui::conversation_list::draw(ui, &mut self.state, &self.runtime);
                     }
                     if self.state.right_drawer_open && self.state.selected_thread.is_some() {

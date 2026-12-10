@@ -2364,6 +2364,15 @@ impl AppState {
             .is_some_and(|&ts| now_ms.saturating_sub(ts) < IMAGE_RETRY_COOLDOWN_MS)
     }
 
+    pub fn next_image_retry_delay(&self, now_ms: i64) -> Option<std::time::Duration> {
+        self.failed_image_timestamps
+            .values()
+            .map(|ts| ts.saturating_add(IMAGE_RETRY_COOLDOWN_MS).saturating_sub(now_ms))
+            .filter(|remaining| *remaining > 0)
+            .min()
+            .map(|remaining| std::time::Duration::from_millis(remaining as u64))
+    }
+
     pub fn insert_texture(&mut self, key: String, handle: TextureHandle) {
         self.texture_lru.retain(|k| k != &key);
         while self.textures.len() >= MAX_TEXTURE_CACHE_ENTRIES {

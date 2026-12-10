@@ -1,4 +1,5 @@
 //! Native mobile history transfer. Only persisted batches count as complete.
+mod lifecycle;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -114,6 +115,19 @@ fn completed_progress(
         messages,
         conversations,
         detail,
+    }
+}
+
+fn failed_progress(messages: usize, conversations: usize, reason: &str) -> SyncProgress {
+    SyncProgress {
+        phase: if messages > 0 {
+            SyncPhase::Partial
+        } else {
+            SyncPhase::Failed
+        },
+        messages,
+        conversations,
+        detail: format!("{reason} Đã lưu {messages} tin nhắn từ {conversations} hội thoại."),
     }
 }
 
@@ -524,12 +538,18 @@ pub fn start(
     let run_flag = running.clone();
     let transport = SyncTransport::new(client, ws);
     let actor_transport = transport.clone();
+    let (persisted_tx, mut persisted_rx) = watch::channel(tokio::time::Instant::now());
+    let saved_with_activity: Saved = Arc::new(move || {
+        persisted_tx.send_replace(tokio::time::Instant::now());
+        saved();
+    });
     tokio::spawn(async move {
+        let _running_guard = lifecycle::RunningGuard(run_flag);
         let mut transfer = Transfer {
             transport: actor_transport,
             db,
             notify,
-            saved,
+            saved: saved_with_activity,
             messages: 0,
             conversations: BTreeSet::new(),
             local_ids: BTreeMap::new(),
@@ -537,10 +557,13 @@ pub fn start(
             unmapped_users: BTreeSet::new(),
             sync_id: None,
         };
-        let result = tokio::select! {
-            result=transfer.run(rx)=>result,
-            _=stopped.changed()=>Err(anyhow::anyhow!("cancelled")),
-        };
+        let result = lifecycle::supervise(
+            transfer.run(rx),
+            &mut stopped,
+            &mut persisted_rx,
+            lifecycle::MAX_IDLE,
+        )
+        .await;
         let cancelled = *stopped.borrow();
         if let Some(id) = transfer.sync_id.take() {
             let reason = if cancelled {
@@ -559,7 +582,6 @@ pub fn start(
                 .await;
             });
         }
-        run_flag.store(false, Ordering::Release);
         match result {
             Ok(()) => {
                 let progress = completed_progress(
@@ -574,7 +596,11 @@ pub fn start(
                 SyncPhase::Cancelled,
                 "Đã hủy đồng bộ. Tin đã tải vẫn được giữ trên máy.".into(),
             ),
-            Err(error) => transfer.progress(SyncPhase::Failed, error.to_string()),
+            Err(error) => transfer.report(failed_progress(
+                transfer.messages,
+                transfer.conversations.len(),
+                &error.to_string(),
+            )),
         }
     });
     MobileSyncHandle {
@@ -1258,6 +1284,18 @@ fn decompress_batch(data: &[u8]) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_sync_reports_saved_data_as_partial_and_is_terminal() {
+        let partial = failed_progress(30, 2, "Fixture timeout.");
+        assert_eq!(partial.phase, SyncPhase::Partial);
+        assert_eq!((partial.messages, partial.conversations), (30, 2));
+        assert!(!partial.active());
+        assert!(partial.detail.contains("30 tin nhắn"));
+        let failed = failed_progress(0, 2, "Fixture timeout.");
+        assert_eq!(failed.phase, SyncPhase::Failed);
+        assert!(!failed.active());
+    }
 
     #[tokio::test]
     async fn refreshed_transport_replaces_closed_socket_and_session_credentials() {

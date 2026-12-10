@@ -18007,7 +18007,9 @@ fn draw_composer(
 
     ui.horizontal(|ui| {
         let action_btn_size = 42.0;
-        let editor_w = (ui.available_width() - action_btn_size - 10.0).max(160.0);
+        // Reserve the send target even when the folder rail leaves a narrow chat pane.
+        let editor_w =
+            (ui.available_width() - action_btn_size - ui.spacing().item_spacing.x).max(1.0);
 
         let editor_max_h = ui.available_height().clamp(56.0, 240.0);
         let editor_out = ui
@@ -20648,208 +20650,314 @@ fn draw_composer_toolbar(
                     );
                 });
                 egui::Popup::menu(&more_btn).show(|ui| {
-                    ui.set_min_width(195.0);
-                    for (show, icon, label, tab) in [
-                        (show_sticker, IconKind::Sticker, "Nhãn dán", ComposerTab::Sticker),
-                        (show_gif, IconKind::Gif, "GIF", ComposerTab::Gif),
-                    ] {
-                        if !show && crate::ui::action_menu::action(ui, pal, icon,
-                            crate::i18n::tr(&ui_lang, label)).clicked() {
-                            open_composer_picker_tab(ui.ctx(), state, runtime, thread_map_key, tab);
-                            ui.close();
-                        }
-                    }
-                    if !show_image && crate::ui::action_menu::action(ui, pal, IconKind::Image,
-                        crate::i18n::tr(&ui_lang, "Gửi ảnh")).clicked() {
-                        runtime.send(UiCommand::PickImagesForComposer(thread.clone()));
-                        ui.close();
-                    }
-                    if !show_file && crate::ui::action_menu::action(ui, pal, IconKind::Paperclip,
-                        crate::i18n::tr(&ui_lang, "Gửi tệp")).clicked() {
-                        runtime.send(UiCommand::PickFilesForComposer(thread.clone()));
-                        ui.close();
-                    }
-                    if !show_shot {
-                        crate::ui::action_menu::submenu(ui, pal, IconKind::CameraScreenshot,
-                            crate::i18n::tr(&ui_lang, "Chụp màn hình"), |ui| {
-                                for (label, hide_window) in [("Chụp toàn màn hình", false),
-                                    ("Chụp không kèm cửa sổ Zalo", true)] {
-                                    if ui.button(crate::i18n::tr(&ui_lang, label)).clicked() {
-                                        runtime.send(UiCommand::CaptureScreenshot {
-                                            target: Some(thread.clone()), hide_window });
-                                        ui.close();
-                                    }
+                    use crate::ui::action_menu::{action, configure, item_button, submenu};
+                    configure(ui);
+                    let max_height = (ui.ctx().content_rect().height() - 32.0).max(120.0);
+                    ui.set_max_height(max_height);
+                    ScrollArea::vertical()
+                        .id_salt(("composer_more_menu", thread_map_key))
+                        .max_height(max_height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (show, icon, label, tab) in [
+                                (
+                                    show_sticker,
+                                    IconKind::Sticker,
+                                    "Nhãn dán",
+                                    ComposerTab::Sticker,
+                                ),
+                                (show_gif, IconKind::Gif, "GIF", ComposerTab::Gif),
+                            ] {
+                                if !show && action(ui, pal, icon, crate::i18n::tr(&ui_lang, label)).clicked() {
+                                    open_composer_picker_tab(ui.ctx(), state, runtime, thread_map_key, tab);
+                                    ui.close();
                                 }
-                            });
-                    }
+                            }
+                            if !show_image
+                                && action(
+                                    ui,
+                                    pal,
+                                    IconKind::Image,
+                                    crate::i18n::tr(&ui_lang, "Gửi ảnh"),
+                                )
+                                .clicked()
+                            {
+                                runtime.send(UiCommand::PickImagesForComposer(thread.clone()));
+                                ui.close();
+                            }
+                            if !show_file
+                                && action(
+                                    ui,
+                                    pal,
+                                    IconKind::Paperclip,
+                                    crate::i18n::tr(&ui_lang, "Gửi tệp"),
+                                )
+                                .clicked()
+                            {
+                                runtime.send(UiCommand::PickFilesForComposer(thread.clone()));
+                                ui.close();
+                            }
+                            if !show_shot {
+                                submenu(
+                                    ui,
+                                    pal,
+                                    IconKind::CameraScreenshot,
+                                    crate::i18n::tr(&ui_lang, "Chụp màn hình"),
+                                    |ui| {
+                                        for (label, hide_window) in [
+                                            ("Chụp toàn màn hình", false),
+                                            ("Chụp không kèm cửa sổ Zalo", true),
+                                        ] {
+                                            if action(
+                                                ui,
+                                                pal,
+                                                if hide_window {
+                                                    IconKind::EyeOff
+                                                } else {
+                                                    IconKind::CameraScreenshot
+                                                },
+                                                crate::i18n::tr(&ui_lang, label),
+                                            )
+                                            .clicked()
+                                            {
+                                                runtime.send(UiCommand::CaptureScreenshot {
+                                                    target: Some(thread.clone()),
+                                                    hide_window,
+                                                });
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                );
+                            }
 
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Đính kèm thư mục"))
-                        .clicked()
-                    {
-                        runtime.send(UiCommand::PickFolderForComposer(thread.clone()));
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Camera / Quay video"))
-                        .clicked()
-                    {
-                        runtime.send(UiCommand::ListWebcamDevices);
-                        state.modal = ModalKind::WebcamCapture {
-                            target_thread: Some(thread.clone()),
-                        };
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Gửi danh thiếp"))
-                        .clicked()
-                    {
-                        let next = !contact_open;
-                        set_contact_picker_open(ui.ctx(), thread_map_key, next);
-                        if next {
-                            state.sticker_picker.open = false;
-                            state.emoji_picker_open = false;
-                        }
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Tin nhắn nhanh"))
-                        .clicked()
-                    {
-                        state.modal = ModalKind::Settings {
-                            tab: SettingsTab::QuickMessages,
-                        };
-                        ui.close();
-                    }
-                    let can_reminder = toolbar_perms.can_create_post && !e2ee_active;
-                    let rem_disabled_tip = if e2ee_active {
-                        e2ee_unsupported_tip
-                    } else {
-                        crate::i18n::tr(&ui_lang, "Chỉ trưởng/phó nhóm mới có thể tạo nhắc hẹn")
-                    };
-                    if ui
-                        .add_enabled(
-                            can_reminder,
-                            Button::new(crate::i18n::tr(&ui_lang, "Tạo nhắc hẹn")),
-                        )
-                        .on_disabled_hover_text(rem_disabled_tip)
-                        .clicked()
-                        && can_reminder
-                    {
-                        open_composer_reminder_modal(state, thread);
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Hẹn giờ gửi tin"))
-                        .clicked()
-                    {
-                        state.scheduled_msgs.target_thread = Some(thread.clone());
-                        state.scheduled_msgs.loading = true;
-                        state.scheduled_msgs.error = None;
-                        runtime.send(UiCommand::LoadScheduledMessages);
-                        state.modal = ModalKind::ScheduledMessages;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            !e2ee_active,
-                            Button::new(crate::i18n::tr(&ui_lang, "Gửi sản phẩm từ danh mục")),
-                        )
-                        .on_disabled_hover_text(e2ee_unsupported_tip)
-                        .clicked()
-                    {
-                        state.catalog_mgr.loading = true;
-                        state.catalog_mgr.error = None;
-                        runtime.send(UiCommand::LoadCatalogs);
-                        state.modal = ModalKind::CatalogManager;
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::i18n::tr(&ui_lang, "Soạn tệp văn bản"))
-                        .clicked()
-                    {
-                        state.text_file_editor = Some(TextFileEditorState {
-                            filename: "van_ban.txt".to_string(),
-                            content: String::new(),
-                            target_thread: Some(thread.clone()),
-                            source_path: None,
-                        });
-                        state.modal = ModalKind::TextFileEditor;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            !e2ee_active,
-                            Button::new(crate::i18n::tr(&ui_lang, "Thẻ ngân hàng")),
-                        )
-                        .on_disabled_hover_text(e2ee_unsupported_tip)
-                        .clicked()
-                    {
-                        state.bank_transfer.target_thread = Some(thread.clone());
-                        state.bank_transfer.loading = true;
-                        state.bank_transfer.error = None;
-                        runtime.send(UiCommand::LoadBankListAndCards);
-                        state.modal = ModalKind::BankTransfer;
-                        ui.close();
-                    }
-                    ui.menu_button(crate::i18n::tr(&ui_lang, "Tệp gần đây"), |ui| {
-                        draw_windows_recent_files_menu(ui, state, runtime, pal, thread);
-                    });
-                    if thread.thread_type == ThreadType::Group {
-                        let can_create_poll = toolbar_perms.can_create_poll && !e2ee_active;
-                        let poll_disabled_tip = if e2ee_active {
-                            e2ee_unsupported_tip
-                        } else {
-                            crate::i18n::tr(
-                                &ui_lang,
-                                "Chỉ trưởng/phó nhóm mới có thể tạo bình chọn",
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::Folder,
+                                crate::i18n::tr(&ui_lang, "Đính kèm thư mục"),
                             )
-                        };
-                        if ui
-                            .add_enabled(
-                                can_create_poll,
-                                Button::new(crate::i18n::tr(&ui_lang, "Tạo bình chọn")),
-                            )
-                            .on_disabled_hover_text(poll_disabled_tip)
                             .clicked()
-                            && can_create_poll
-                        {
-                            open_composer_poll_modal(state, thread);
-                            ui.close();
-                        }
-                    }
-                    if ui
-                        .add_enabled(
-                            !e2ee_active,
-                            Button::new(if state.show_format_bar {
-                                crate::i18n::tr(&ui_lang, "Ẩn thanh định dạng")
+                            {
+                                runtime.send(UiCommand::PickFolderForComposer(thread.clone()));
+                                ui.close();
+                            }
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::VideoPlay,
+                                crate::i18n::tr(&ui_lang, "Camera / Quay video"),
+                            )
+                            .clicked()
+                            {
+                                runtime.send(UiCommand::ListWebcamDevices);
+                                state.modal = ModalKind::WebcamCapture {
+                                    target_thread: Some(thread.clone()),
+                                };
+                                ui.close();
+                            }
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::ContactCard,
+                                crate::i18n::tr(&ui_lang, "Gửi danh thiếp"),
+                            )
+                            .clicked()
+                            {
+                                let next = !contact_open;
+                                set_contact_picker_open(ui.ctx(), thread_map_key, next);
+                                if next {
+                                    state.sticker_picker.open = false;
+                                    state.emoji_picker_open = false;
+                                }
+                                ui.close();
+                            }
+                            ui.separator();
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::QuickMsg,
+                                crate::i18n::tr(&ui_lang, "Tin nhắn nhanh"),
+                            )
+                            .clicked()
+                            {
+                                state.modal = ModalKind::Settings {
+                                    tab: SettingsTab::QuickMessages,
+                                };
+                                ui.close();
+                            }
+                            let can_reminder = toolbar_perms.can_create_post && !e2ee_active;
+                            let rem_disabled_tip = if e2ee_active {
+                                e2ee_unsupported_tip
                             } else {
-                                crate::i18n::tr(&ui_lang, "Định dạng văn bản")
-                            }),
-                        )
-                        .on_disabled_hover_text(e2ee_unsupported_tip)
-                        .clicked()
-                    {
-                        state.show_format_bar = !state.show_format_bar;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            !e2ee_active,
-                            Button::new(match urgency {
-                                1 => crate::i18n::tr(&ui_lang, "Ưu tiên: Quan trọng"),
-                                2 => crate::i18n::tr(&ui_lang, "Ưu tiên: Khẩn cấp"),
-                                _ => crate::i18n::tr(&ui_lang, "Đánh dấu ưu tiên"),
-                            }),
-                        )
-                        .on_disabled_hover_text(e2ee_unsupported_tip)
-                        .clicked()
-                    {
-                        if let Some(draft) = state.active_draft_mut() {
-                            draft.urgency = (draft.urgency + 1) % 3;
-                        }
-                        ui.close();
-                    }
+                                crate::i18n::tr(&ui_lang, "Chỉ trưởng/phó nhóm mới có thể tạo nhắc hẹn")
+                            };
+                            if ui
+                                .add_enabled(
+                                    can_reminder,
+                                    item_button(
+                                        IconKind::Reminder,
+                                        crate::i18n::tr(&ui_lang, "Tạo nhắc hẹn"),
+                                        pal.text_primary,
+                                    ),
+                                )
+                                .on_disabled_hover_text(rem_disabled_tip)
+                                .clicked()
+                                && can_reminder
+                            {
+                                open_composer_reminder_modal(state, thread);
+                                ui.close();
+                            }
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::Timer,
+                                crate::i18n::tr(&ui_lang, "Hẹn giờ gửi tin"),
+                            )
+                            .clicked()
+                            {
+                                state.scheduled_msgs.target_thread = Some(thread.clone());
+                                state.scheduled_msgs.loading = true;
+                                state.scheduled_msgs.error = None;
+                                runtime.send(UiCommand::LoadScheduledMessages);
+                                state.modal = ModalKind::ScheduledMessages;
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !e2ee_active,
+                                    item_button(
+                                        IconKind::Tag,
+                                        crate::i18n::tr(&ui_lang, "Gửi sản phẩm từ danh mục"),
+                                        pal.text_primary,
+                                    ),
+                                )
+                                .on_disabled_hover_text(e2ee_unsupported_tip)
+                                .clicked()
+                            {
+                                state.catalog_mgr.loading = true;
+                                state.catalog_mgr.error = None;
+                                runtime.send(UiCommand::LoadCatalogs);
+                                state.modal = ModalKind::CatalogManager;
+                                ui.close();
+                            }
+                            if action(
+                                ui,
+                                pal,
+                                IconKind::Note,
+                                crate::i18n::tr(&ui_lang, "Soạn tệp văn bản"),
+                            )
+                            .clicked()
+                            {
+                                state.text_file_editor = Some(TextFileEditorState {
+                                    filename: "van_ban.txt".to_string(),
+                                    content: String::new(),
+                                    target_thread: Some(thread.clone()),
+                                    source_path: None,
+                                });
+                                state.modal = ModalKind::TextFileEditor;
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !e2ee_active,
+                                    item_button(
+                                        IconKind::QrScan,
+                                        crate::i18n::tr(&ui_lang, "Thẻ ngân hàng"),
+                                        pal.text_primary,
+                                    ),
+                                )
+                                .on_disabled_hover_text(e2ee_unsupported_tip)
+                                .clicked()
+                            {
+                                state.bank_transfer.target_thread = Some(thread.clone());
+                                state.bank_transfer.loading = true;
+                                state.bank_transfer.error = None;
+                                runtime.send(UiCommand::LoadBankListAndCards);
+                                state.modal = ModalKind::BankTransfer;
+                                ui.close();
+                            }
+                            submenu(
+                                ui,
+                                pal,
+                                IconKind::FileDoc,
+                                crate::i18n::tr(&ui_lang, "Tệp gần đây"),
+                                |ui| {
+                                    draw_windows_recent_files_menu(ui, state, runtime, pal, thread);
+                                },
+                            );
+                            if thread.thread_type == ThreadType::Group {
+                                let can_create_poll = toolbar_perms.can_create_poll && !e2ee_active;
+                                let poll_disabled_tip = if e2ee_active {
+                                    e2ee_unsupported_tip
+                                } else {
+                                    crate::i18n::tr(&ui_lang, "Chỉ trưởng/phó nhóm mới có thể tạo bình chọn")
+                                };
+                                if ui
+                                    .add_enabled(
+                                        can_create_poll,
+                                        item_button(
+                                            IconKind::Poll,
+                                            crate::i18n::tr(&ui_lang, "Tạo bình chọn"),
+                                            pal.text_primary,
+                                        ),
+                                    )
+                                    .on_disabled_hover_text(poll_disabled_tip)
+                                    .clicked()
+                                    && can_create_poll
+                                {
+                                    open_composer_poll_modal(state, thread);
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(
+                                    !e2ee_active,
+                                    item_button(
+                                        IconKind::FormatText,
+                                        if state.show_format_bar {
+                                            crate::i18n::tr(&ui_lang, "Ẩn thanh định dạng")
+                                        } else {
+                                            crate::i18n::tr(&ui_lang, "Định dạng văn bản")
+                                        },
+                                        pal.text_primary,
+                                    )
+                                    .selected(state.show_format_bar),
+                                )
+                                .on_disabled_hover_text(e2ee_unsupported_tip)
+                                .clicked()
+                            {
+                                state.show_format_bar = !state.show_format_bar;
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !e2ee_active,
+                                    item_button(
+                                        IconKind::Urgency,
+                                        match urgency {
+                                            1 => crate::i18n::tr(&ui_lang, "Ưu tiên: Quan trọng"),
+                                            2 => crate::i18n::tr(&ui_lang, "Ưu tiên: Khẩn cấp"),
+                                            _ => crate::i18n::tr(&ui_lang, "Đánh dấu ưu tiên"),
+                                        },
+                                        match urgency {
+                                            1 => pal.pin_amber,
+                                            2 => pal.danger_red,
+                                            _ => pal.text_primary,
+                                        },
+                                    )
+                                    .selected(urgency > 0),
+                                )
+                                .on_disabled_hover_text(e2ee_unsupported_tip)
+                                .clicked()
+                            {
+                                if let Some(draft) = state.active_draft_mut() {
+                                    draft.urgency = (draft.urgency + 1) % 3;
+                                }
+                                ui.close();
+                            }
+                        });
                 });
             } else {
                 let contact_btn = icons::icon_button(

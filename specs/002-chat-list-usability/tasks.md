@@ -31,3 +31,52 @@
 - [x] T020 Budget header/composer controls and long conversation titles; retain actions through overflow menus.
 - [x] T021 Verify reset, pointer targets, overflow actions and renders across widths/themes; run regressions and record results (376 app library tests passed; actual egui captures inspected).
 - [x] T022 Build and verify release 1.0.8, reinstall on request while preserving profile data, and record the user's successful acceptance test.
+
+## Composer More menu icons
+
+- [x] T023 Assess the missing composer-menu icons and reuse shared icon rows, grouping, state indicators and viewport-bounded scrolling.
+- [x] T024 Verify action dispatch, toggles, disabled items, submenu access and short-window scrolling; inspect dark/light production egui captures and run affected overflow regressions (4 new + 6 existing tests passed).
+
+## Classification-backed chat folders
+
+- [x] T025 Define folder requirements and reuse existing classification APIs and visual tokens in `spec.md` / `plan.md` (FR-F01–F05).
+- [x] T026 Implement the folder column, counts, filter selection and management entry in `conversation_list/folders.rs`; integrate with Messages in `app.rs` and add translations in `i18n.rs`.
+- [x] T027 Add production UI coverage in `conversation_list/folder_tests.rs` and update the existing harness for folder/panel measurements.
+- [x] T028 Verify membership/filter sync, disabled hidden-chat exposure, create/edit commands, keyboard activation and narrow/short/compact layouts; inspect both themes and run affected regressions (63 conversation-list/UI tests passed).
+- [x] T029 Compare implementation against FR-F01–F05 and record final evidence in `verification-folders.md` (no remaining gaps in this follow-up).
+
+Dependencies: T025 → T026 → T027 → T028 → T029. Reuse the active feature artifacts and branch; no scaffolding or branch replacement is needed for this follow-up.
+
+## Filter-tab unread emphasis
+
+- [x] T030 Assess low-contrast inline tab counts and replace them with shared unread badges in `conversation_list.rs`.
+- [x] T031 Inspect production tab renders and run existing density/navigation checks; record verification in `.specify/bugs/filter-tab-unread-badge/`.
+
+## Conversation selection loading
+
+- [x] T032 Assess selection latency in personal/group chats and delayed avatar retries; record `.specify/bugs/conversation-load-delay/assessment.md`.
+- [x] T033 Separate selection refresh tasks, suppress superseded snapshots, reserve avatar capacity and wake idle image retries.
+- [x] T034 Exercise actual history/profile/PNG loading against a loopback fixture, retry-deadline boundaries and transient failure recovery (6 tests passed).
+- [x] T035 Run final regression checks and record installed-app verification limits in `.specify/bugs/conversation-load-delay/test.md`.
+
+## Mobile history sync termination
+
+- [x] T036 Assess nonterminating sync and repeated status/deadline resets in `.specify/bugs/mobile-sync-never-finishes/assessment.md`.
+- [x] T037 Bound whole-transfer inactivity by persisted batches, guard the active flag and report partial results on interruption.
+- [x] T038 Verify status chatter, durable progress, success, cancellation, panic and retained-count results; run existing sync regressions (all passed in the 398-test application suite).
+
+## Windows 1.0.9 delivery (user requested)
+
+- [x] T039 Build Windows release 1.0.9, create the installer/portable ZIP and verify versions, archive contents and hashes (see `verification-1.0.9.md`).
+- [x] T040 Uninstall 1.0.8, install verified 1.0.9, verify profile fingerprints and registration, launch the app and report readiness for user testing (six profile files unchanged; responsive AloChat window confirmed).
+
+## Folder rail follow-up
+
+- [x] T041 Keep folder names visible at every width, wrap long names and measure row heights without overlapping fixed controls.
+- [x] T042 Add direct folder drag ordering, insertion feedback and edge scrolling using the existing classification persistence command.
+- [x] T043 Verify real pointer dragging/cancellation, correct order payloads, filtering/keyboard preservation, and wrapped text across widths/themes/text scales; inspect production renders and record evidence (67 UI tests passed; `.specify/bugs/folder-rail-usability/test.md`).
+
+## Windows 1.0.10 delivery (user requested)
+
+- [x] T044 Build and verify Windows release 1.0.10 with wrapped folder names, direct drag ordering and narrow-composer correction (see `verification-1.0.10.md`).
+- [x] T045 Uninstall 1.0.9, install verified 1.0.10 while preserving profile data, and open the app for user testing (eight profile files unchanged; responsive AloChat window confirmed; user confirmed successful testing on 2026-12-10).

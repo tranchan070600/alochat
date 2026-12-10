@@ -1,10 +1,23 @@
 use super::*;
 
+fn assert_only_draft_persistence(h: &mut Harness, expected_text: &str) {
+    while let Ok(command) = h._commands.try_recv() {
+        match command {
+            UiCommand::PersistDraftRich { thread, text, .. } => {
+                assert_eq!(thread, ThreadKey::user("ui-test-0"));
+                assert_eq!(text, expected_text);
+            }
+            command => panic!("reselection must not reload or send a chat: {command:?}"),
+        }
+    }
+}
+
 #[test]
 fn reselecting_messages_tab_returns_to_top_and_preserves_chat_in_both_layouts() {
     for compact in [false, true] {
         let mut h = Harness::new(40);
         h.show_nav = true;
+        h.state.settings.sticker_suggestions_enabled = false;
         h.settle();
         h.click(h.title_center("Chat 00"));
         h.frame(vec![Event::Text("preserved draft".into())]);
@@ -27,10 +40,7 @@ fn reselecting_messages_tab_returns_to_top_and_preserves_chat_in_both_layouts() 
             h.state.active_draft().map(|d| d.text.as_str()),
             Some("preserved draft")
         );
-        assert!(
-            h._commands.try_recv().is_err(),
-            "reselection must not reload or send a chat"
-        );
+        assert_only_draft_persistence(&mut h, "preserved draft");
     }
 }
 
@@ -53,10 +63,18 @@ fn reselecting_each_primary_filter_returns_to_top_without_resetting_draft() {
         ("Chưa đọc", ConvFilter::Unread, ConvExtraFilter::None, false),
     ] {
         let mut h = Harness::new(40);
+        h.state.settings.sticker_suggestions_enabled = false;
         h.state.settings.archived_chat_status = true;
+        h.preview = Some(preview::Capture::default());
         h.state.conv_filter = filter;
-        for conversation in &mut h.state.conversations {
-            conversation.unread_count = 1;
+        for (index, conversation) in h.state.conversations.iter_mut().enumerate() {
+            conversation.unread_count = if archived {
+                i32::from(index < 2) * 2
+            } else if filter == ConvFilter::Unread {
+                3
+            } else {
+                1
+            };
             conversation.is_archived = archived;
         }
         h.ctx
@@ -76,6 +94,10 @@ fn reselecting_each_primary_filter_returns_to_top_without_resetting_draft() {
         h.click(tab);
         h.settle();
         assert!(h.top_button.is_none(), "{label} did not scroll to top");
+        h.preview
+            .as_ref()
+            .unwrap()
+            .save(&format!("unread-tab-{label}"), h.screen_size);
         h.title_center("Chat 00");
         assert!(h.state.conv_filter == filter);
         assert!(
@@ -89,7 +111,7 @@ fn reselecting_each_primary_filter_returns_to_top_without_resetting_draft() {
             Some("keep this draft")
         );
         assert_eq!(h.state.selected_thread, Some(ThreadKey::user("ui-test-0")));
-        assert!(h._commands.try_recv().is_err());
+        assert_only_draft_persistence(&mut h, "keep this draft");
     }
 }
 

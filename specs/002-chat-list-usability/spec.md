@@ -42,3 +42,24 @@ Also correct the top-left account avatar paint order: its border must stay behin
 - Add a labelled collapse/expand chevron at the upper border between the list/sync panel and chat. Collapse to 76px; expand to the 320px readable minimum. Preserve splitter drag snapping and search expansion.
 - At narrow window widths, title, badges and header action targets must not overlap. Overflow actions remain available in an icon-and-text menu. Composer actions must fit the space remaining after mic/translation, with overflow in More. Conversation names must truncate before timestamps and the row More button.
 - Verify production egui interactions and rendered layouts using synthetic data, including long names, both themes, enlarged text and popouts. Keep installation/push separate from this correction.
+
+## Composer More menu icons
+
+Every action in the composer's More popup must have a leading vector icon using the same icon/text alignment and row styling as the conversation context menu. Preserve translated labels, handlers, enabled/disabled permissions and submenu access. Show the active formatting/priority state and group related actions with subtle separators. When the window is short, all actions must remain reachable through scrolling. Verify production egui renders in both themes and interactions with synthetic state; build/install/commit/push remain separate requests.
+
+## Chat folders from existing classifications (2026-12-10)
+
+User story: quickly switch between groups of chats from a left-hand folder column, following the supplied Telegram reference, using the existing classification creation and filtering features.
+
+- FR-F01: Show a folder column between the main navigation and conversation list in Messages. Include All, every existing classification in its saved order, and a persistent management action. Each folder shows its color/icon, name, selected state and unread-chat badge. All and management stay accessible when many folders require scrolling.
+- FR-F02: Clicking a folder selects that classification and shows all non-hidden chats assigned to it, including Other chats. Clear conflicting search/secondary filters and scroll the list to its beginning. Clicking All clears classification filtering; clicking the selected folder returns to its beginning. Preserve open chat, draft and avatar/full list mode. The existing Messages reset remains Priority with no classification.
+- FR-F03: Use the existing classification manager for creation, rename, color, ordering and deletion, including existing confirmation/error handling. Context-menu classification changes update the same folders. Do not introduce a separate membership database or mutate chat membership just by selecting a folder.
+- FR-F04: Folder badges count non-muted unread conversations, and tooltip totals exclude hidden conversations. Updates to unread status, membership, labels or ordering are reflected without restarting. Multiple classifications selected in the existing filter highlight each selected folder; selecting one folder makes that selection exclusive. Deleting a selected classification must prune stale filters even in avatar mode.
+- FR-F05: Preserve panel snapping and prevent action overlap at narrow widths. Always show folder names beneath their icons, including narrow windows and avatar-only conversation lists. Center and wrap long names, including unbroken names, and size each row to its text without clipping or overlap. Support both themes, enlarged text, keyboard activation and Vietnamese/English labels.
+- FR-F06: Drag folders directly within the rail to change their saved classification order. Show insertion feedback and scroll near the list edges. All/Manage remain fixed. A valid drop preserves the selected folder, open chat and draft, and uses the existing reorder API/persistence. Clicks still filter; cancelled, outside, same-position and fixed-control drops do not reorder or send commands.
+
+Acceptance: one click selects an existing folder and only its visible members appear; All restores the complete non-hidden list; draft remains unchanged; all folders and management stay reachable in a short window; creation/edit commands use existing classification handlers. Validate with production UI interactions and rendered captures, using synthetic accounts only. No installer, installation, commit or push is included in this request.
+
+## Filter-tab unread emphasis
+
+The Other and Unread tabs must display their nonzero counts in a red, white-text badge matching conversation-row unread counts. Preserve one-row density, zero-count omission, 99+ display, exact accessible counts, selected styling, filtering and active-tab return-to-top behavior. Verify both themes and narrow widths; packaging remains separate.

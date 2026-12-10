@@ -38,6 +38,9 @@ const SEARCH_LINKS_INITIAL: usize = 10;
 #[path = "conversation_list/layout.rs"]
 mod layout;
 
+#[path = "conversation_list/folders.rs"]
+pub(crate) mod folders;
+
 #[path = "conversation_list/pinned_reorder.rs"]
 mod pinned_reorder;
 
@@ -2370,6 +2373,7 @@ fn draw_primary_filter_tabs(
         tr(&lang, "Ưu tiên"),
         *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Priority,
         tab_px,
+        0,
     )
     .clicked()
     {
@@ -2379,19 +2383,13 @@ fn draw_primary_filter_tabs(
 
     if state.settings.archived_chat_status {
         let other_base = tr(&lang, "Khác");
-        let other_label = if other_unread > 99 {
-            format!("{other_base} (99+)")
-        } else if other_unread > 0 {
-            format!("{other_base} ({other_unread})")
-        } else {
-            other_base.to_string()
-        };
         let mut other_resp = filter_tab(
             ui,
             pal,
-            &other_label,
+            other_base,
             *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Other,
             tab_px,
+            other_unread,
         );
         if other_unread > 0 {
             other_resp = other_resp.on_hover_text(format!(
@@ -2411,6 +2409,7 @@ fn draw_primary_filter_tabs(
             tr(&lang, "Tất cả"),
             *extra_filter == ConvExtraFilter::AllCombined,
             tab_px,
+            0,
         )
         .clicked()
         {
@@ -2420,19 +2419,13 @@ fn draw_primary_filter_tabs(
     }
 
     let unread_base = tr(&lang, "Chưa đọc");
-    let unread_label = if unread_count > 99 {
-        format!("{unread_base} (99+)")
-    } else if unread_count > 0 {
-        format!("{unread_base} ({unread_count})")
-    } else {
-        unread_base.to_string()
-    };
     if filter_tab(
         ui,
         pal,
-        &unread_label,
+        unread_base,
         *extra_filter == ConvExtraFilter::None && state.conv_filter == ConvFilter::Unread,
         tab_px,
+        unread_count,
     )
     .clicked()
     {
@@ -2795,6 +2788,7 @@ fn filter_tab(
     label: &str,
     selected: bool,
     font_size: f32,
+    unread_count: i32,
 ) -> egui::Response {
     let text_color = if selected {
         pal.text_primary
@@ -2807,7 +2801,28 @@ fn filter_tab(
         FontId::new(font_size, FontFamily::Proportional)
     };
     let text = RichText::new(label).font(font_id).color(text_color);
-    let mut button = egui::Button::new(text)
+    let button = if unread_count > 0 {
+        let width = if unread_count > 99 {
+            26.0
+        } else if unread_count >= 10 {
+            21.0
+        } else {
+            18.0
+        };
+        let bg = pal.unread_badge_bg;
+        let badge = egui::Atom::paint(Vec2::new(width, 18.0), move |ui, args| {
+            avatar::draw_badge_count(
+                ui,
+                Pos2::new(args.rect.right(), args.rect.center().y),
+                unread_count,
+                bg,
+            );
+        });
+        egui::Button::new((text, badge)).gap(4.0)
+    } else {
+        egui::Button::new(text)
+    };
+    let mut button = button
         .selected(selected)
         .frame_when_inactive(false)
         .corner_radius(6)
@@ -2816,6 +2831,16 @@ fn filter_tab(
         button = button.fill(pal.selected_bg);
     }
     let resp = ui.add(button).on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| {
+        let label = if unread_count > 0 {
+            format!("{label} ({unread_count})")
+        } else {
+            label.to_owned()
+        };
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, label);
+        info.selected = Some(selected);
+        info
+    });
     if selected {
         let y = resp.rect.bottom() - 3.0;
         ui.painter().hline(
