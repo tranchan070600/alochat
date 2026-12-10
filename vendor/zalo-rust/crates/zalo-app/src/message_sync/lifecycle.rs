@@ -11,6 +11,43 @@ use tokio::{sync::watch, time::Instant};
 
 pub(super) const MAX_IDLE: Duration = Duration::from_secs(5 * 60);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopReason {
+    Cancelled,
+    AccountChanged,
+    OwnerClosed,
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled => "Đã hủy đồng bộ. Tin đã tải vẫn được giữ trên máy.",
+            Self::AccountChanged => "Đồng bộ đã dừng vì tài khoản kết nối đã thay đổi.",
+            Self::OwnerClosed => "Đồng bộ bị gián đoạn vì phiên ứng dụng đã đóng.",
+        })
+    }
+}
+
+impl std::error::Error for StopReason {}
+
+pub(super) fn request_stop(stop: &watch::Sender<Option<StopReason>>, reason: StopReason) {
+    stop.send_if_modified(|current| {
+        if current.is_some() {
+            return false;
+        }
+        *current = Some(reason);
+        true
+    });
+}
+
+pub(super) fn was_cancelled(result: &anyhow::Result<()>) -> bool {
+    result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<StopReason>())
+        == Some(&StopReason::Cancelled)
+}
+
 pub(super) struct RunningGuard(pub Arc<AtomicBool>);
 
 impl Drop for RunningGuard {
@@ -21,7 +58,7 @@ impl Drop for RunningGuard {
 
 pub(super) async fn supervise(
     work: impl Future<Output = anyhow::Result<()>>,
-    stopped: &mut watch::Receiver<bool>,
+    stopped: &mut watch::Receiver<Option<StopReason>>,
     persisted: &mut watch::Receiver<Instant>,
     max_idle: Duration,
 ) -> anyhow::Result<()> {
@@ -41,13 +78,17 @@ pub(super) async fn supervise(
     tokio::pin!(deadline);
     let mut activity_open = true;
     loop {
-        if *stopped.borrow() {
-            anyhow::bail!("cancelled");
+        if let Some(reason) = *stopped.borrow_and_update() {
+            return Err(reason.into());
         }
         tokio::select! {
             biased;
             result = &mut checked => return result,
-            _ = stopped.changed() => anyhow::bail!("cancelled"),
+            change = stopped.changed() => {
+                if change.is_err() {
+                    return Err(StopReason::OwnerClosed.into());
+                }
+            }
             change = persisted.changed(), if activity_open => {
                 if change.is_ok() {
                     deadline.as_mut().reset(*persisted.borrow_and_update() + max_idle);
@@ -69,7 +110,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_persisted_progress_times_out_even_with_repeated_status_updates() {
-        let (_stop, mut stopped) = watch::channel(false);
+        let (_stop, mut stopped) = watch::channel(None);
         let (_saved, mut saved) = watch::channel(Instant::now());
         let statuses = AtomicUsize::new(0);
         let work = async {
@@ -87,7 +128,7 @@ mod tests {
 
     #[tokio::test]
     async fn persisted_batches_extend_idle_deadline_and_success_finishes() {
-        let (_stop, mut stopped) = watch::channel(false);
+        let (_stop, mut stopped) = watch::channel(None);
         let (saved_tx, mut saved) = watch::channel(Instant::now());
         let start = Instant::now();
         let work = async {
@@ -105,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancellation_interrupts_stalled_download_and_releases_running_flag() {
-        let (stop, mut stopped) = watch::channel(false);
+        let (stop, mut stopped) = watch::channel(None);
         let (_saved, mut saved) = watch::channel(Instant::now());
         let running = Arc::new(AtomicBool::new(true));
         let flag = running.clone();
@@ -113,7 +154,7 @@ mod tests {
             let _guard = RunningGuard(flag);
             supervise(std::future::pending(), &mut stopped, &mut saved, MAX_IDLE).await
         });
-        stop.send(true).unwrap();
+        request_stop(&stop, StopReason::Cancelled);
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(1), task)
                 .await
@@ -121,14 +162,14 @@ mod tests {
                 .unwrap()
                 .unwrap_err()
                 .to_string(),
-            "cancelled"
+            StopReason::Cancelled.to_string()
         );
         assert!(!running.load(Ordering::Acquire));
     }
 
     #[tokio::test]
     async fn worker_panic_becomes_terminal_error_instead_of_stuck_active_flag() {
-        let (_stop, mut stopped) = watch::channel(false);
+        let (_stop, mut stopped) = watch::channel(None);
         let (_saved, mut saved) = watch::channel(Instant::now());
         let running = Arc::new(AtomicBool::new(true));
         let result = {
@@ -152,7 +193,7 @@ mod tests {
 
     #[tokio::test]
     async fn normal_worker_error_is_preserved_and_closed_activity_cannot_spin() {
-        let (_stop, mut stopped) = watch::channel(false);
+        let (_stop, mut stopped) = watch::channel(None);
         let (saved_tx, mut saved) = watch::channel(Instant::now());
         drop(saved_tx);
         let failure = supervise(
@@ -171,5 +212,67 @@ mod tests {
         )
         .await;
         assert!(stalled.is_err());
+    }
+
+    #[tokio::test]
+    async fn late_cancel_cannot_relabel_completed_or_failed_worker() {
+        for success in [true, false] {
+            let (stop, mut stopped) = watch::channel(None);
+            let (_saved, mut saved) = watch::channel(Instant::now());
+            let result = supervise(
+                async {
+                    // A control event can race with the worker's final poll.
+                    request_stop(&stop, StopReason::Cancelled);
+                    if success {
+                        Ok(())
+                    } else {
+                        anyhow::bail!("import failed")
+                    }
+                },
+                &mut stopped,
+                &mut saved,
+                MAX_IDLE,
+            )
+            .await;
+            assert_eq!(result.is_ok(), success);
+            assert!(!was_cancelled(&result));
+            if !success {
+                assert_eq!(result.unwrap_err().to_string(), "import failed");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn account_interruption_and_closed_owner_are_not_user_cancellation() {
+        for reason in [
+            StopReason::AccountChanged,
+            StopReason::OwnerClosed,
+            StopReason::Cancelled,
+        ] {
+            let (stop, mut stopped) = watch::channel(None);
+            let (_saved, mut saved) = watch::channel(Instant::now());
+            request_stop(&stop, reason);
+            let result =
+                supervise(std::future::pending(), &mut stopped, &mut saved, MAX_IDLE).await;
+            assert_eq!(was_cancelled(&result), reason == StopReason::Cancelled);
+            assert_eq!(
+                result.unwrap_err().downcast_ref::<StopReason>(),
+                Some(&reason)
+            );
+        }
+        let (stop, mut stopped) = watch::channel(None);
+        let (_saved, mut saved) = watch::channel(Instant::now());
+        drop(stop);
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            supervise(std::future::pending(), &mut stopped, &mut saved, MAX_IDLE),
+        )
+        .await
+        .unwrap();
+        assert!(!was_cancelled(&result));
+        assert_eq!(
+            result.unwrap_err().downcast_ref::<StopReason>(),
+            Some(&StopReason::OwnerClosed)
+        );
     }
 }

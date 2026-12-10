@@ -10634,7 +10634,7 @@ async fn run_coordinator(
     }
     if let Some(sess) = active.take() {
         if let Some(sync) = sess.mobile_sync_state.lock().unwrap_or_else(|error| error.into_inner()).take() {
-            sync.cancel();
+            sync.interrupt();
         }
         sess.zcloud.cancel_grace_download();
         let bridge_opt = sess.voip_bridge.lock().ok().and_then(|mut g| g.take());
@@ -10813,7 +10813,7 @@ async fn teardown_active_session(
     *reconnect_attempt = 0;
     if let Some(sess) = active.take() {
         if let Some(sync) = sess.mobile_sync_state.lock().unwrap_or_else(|error| error.into_inner()).take() {
-            sync.cancel();
+            sync.interrupt();
         }
         sess.zcloud.cancel_grace_download();
         sess.hidden_unlocked_until_ms.store(0, Ordering::SeqCst);

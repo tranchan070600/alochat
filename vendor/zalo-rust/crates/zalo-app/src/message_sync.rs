@@ -1,4 +1,7 @@
 //! Native mobile history transfer. Only persisted batches count as complete.
+#[cfg(test)]
+mod control_tests;
+mod inbox;
 mod lifecycle;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +10,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+#[cfg(test)]
+use tokio::sync::mpsc;
+use tokio::sync::watch;
 use zalo_proto::{
     WsHandle, ZaloClient,
     sync_codec::{self, CodecLimits},
@@ -487,15 +492,15 @@ impl SyncTransport {
 }
 
 pub struct MobileSyncHandle {
-    input: mpsc::Sender<(String, Value)>,
-    stop: watch::Sender<bool>,
+    input: inbox::Sender,
+    stop: watch::Sender<Option<lifecycle::StopReason>>,
     running: Arc<AtomicBool>,
     transport: SyncTransport,
 }
 impl MobileSyncHandle {
     pub fn stage_transport(&self, client: ZaloClient, ws: WsHandle) {
         if !self.transport.stage(client, ws) {
-            self.cancel();
+            lifecycle::request_stop(&self.stop, lifecycle::StopReason::AccountChanged);
         }
     }
     pub fn suspend_transport(&self) {
@@ -503,24 +508,27 @@ impl MobileSyncHandle {
     }
     pub fn rebind_transport(&self, client: ZaloClient, ws: WsHandle) {
         if !self.transport.rebind(client, ws) {
-            self.cancel();
+            lifecycle::request_stop(&self.stop, lifecycle::StopReason::AccountChanged);
         }
     }
     pub fn active(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
     pub fn control(&self, act: String, payload: Value) {
-        if self.active() && self.input.try_send((act, payload)).is_err() {
-            self.cancel();
+        if self.active() {
+            self.input.send(act, payload);
         }
     }
     pub fn cancel(&self) {
-        let _ = self.stop.send(true);
+        lifecycle::request_stop(&self.stop, lifecycle::StopReason::Cancelled);
+    }
+    pub fn interrupt(&self) {
+        lifecycle::request_stop(&self.stop, lifecycle::StopReason::OwnerClosed);
     }
 }
 impl Drop for MobileSyncHandle {
     fn drop(&mut self) {
-        self.cancel();
+        self.interrupt();
     }
 }
 
@@ -532,8 +540,8 @@ pub fn start(
     notify: Notify,
     saved: Saved,
 ) -> MobileSyncHandle {
-    let (tx, rx) = mpsc::channel(256);
-    let (stop, mut stopped) = watch::channel(false);
+    let (tx, rx) = inbox::channel();
+    let (stop, mut stopped) = watch::channel(None);
     let running = Arc::new(AtomicBool::new(true));
     let run_flag = running.clone();
     let transport = SyncTransport::new(client, ws);
@@ -564,7 +572,7 @@ pub fn start(
             lifecycle::MAX_IDLE,
         )
         .await;
-        let cancelled = *stopped.borrow();
+        let cancelled = lifecycle::was_cancelled(&result);
         if let Some(id) = transfer.sync_id.take() {
             let reason = if cancelled {
                 0
@@ -594,7 +602,7 @@ pub fn start(
             }
             Err(_) if cancelled => transfer.progress(
                 SyncPhase::Cancelled,
-                "Đã hủy đồng bộ. Tin đã tải vẫn được giữ trên máy.".into(),
+                lifecycle::StopReason::Cancelled.to_string(),
             ),
             Err(error) => transfer.report(failed_progress(
                 transfer.messages,
@@ -661,7 +669,7 @@ impl Transfer {
             detail,
         });
     }
-    async fn run(&mut self, mut input: mpsc::Receiver<(String, Value)>) -> anyhow::Result<()> {
+    async fn run(&mut self, mut input: inbox::Receiver) -> anyhow::Result<()> {
         use zalo_proto::sync_crypto::KeyPair;
         let identity = KeyPair::generate();
         self.progress(
@@ -726,7 +734,7 @@ impl Transfer {
         kind: &str,
         queries: Vec<SyncQuery>,
         request_index: &mut u64,
-        input: &mut mpsc::Receiver<(String, Value)>,
+        input: &mut inbox::Receiver,
     ) -> anyhow::Result<()> {
         let mut budget = SyncRetryBudget::default();
         let mut stall_retries = 0usize;
@@ -797,7 +805,7 @@ impl Transfer {
         kind: &str,
         queries: Vec<SyncQuery>,
         index: u64,
-        input: &mut mpsc::Receiver<(String, Value)>,
+        input: &mut inbox::Receiver,
     ) -> anyhow::Result<()> {
         use zalo_proto::{
             signal::encode_wire_b64,
@@ -809,6 +817,7 @@ impl Transfer {
             .map(|v| format!("{v:02x}"))
             .collect();
         self.sync_id = Some(id.clone());
+        input.begin_session(&id);
         let payload = build_sync_request(
             &id,
             &encode_wire_b64(&identity.public_key),
@@ -834,7 +843,7 @@ impl Transfer {
         let mut can_auto_resume = false;
         loop {
             let (act, payload) = tokio::select! {
-                value=input.recv()=>value.ok_or_else(||anyhow::anyhow!("Phiên đồng bộ đã đóng."))?,
+                value=input.recv()=>value?,
                 _=tokio::time::sleep_until(deadline)=>{
                     if can_auto_resume {
                         return Err(PhoneStalledError.into());
@@ -892,7 +901,7 @@ impl Transfer {
                     .ok_or_else(|| anyhow::anyhow!("Thiếu số thứ tự đợt đồng bộ."))?,
             )?;
             anyhow::ensure!(
-                batch < 10_000 && pending.len() < 256,
+                u64::from(batch) < inbox::MAX_BATCHES && pending.len() < 256,
                 "Quá nhiều đợt dữ liệu đang chờ. Hãy thử đồng bộ lại."
             );
             if batch < next {

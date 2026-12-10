@@ -80,3 +80,9 @@ Dependencies: T025 → T026 → T027 → T028 → T029. Reuse the active feature
 
 - [x] T044 Build and verify Windows release 1.0.10 with wrapped folder names, direct drag ordering and narrow-composer correction (see `verification-1.0.10.md`).
 - [x] T045 Uninstall 1.0.9, install verified 1.0.10 while preserving profile data, and open the app for user testing (eight profile files unchanged; responsive AloChat window confirmed; user confirmed successful testing on 2026-12-10).
+
+## False mobile-sync cancellation follow-up
+
+- [x] T046 Assess the contradictory phone/desktop status and reproduce automatic cancellation from queue saturation and closed input (`.specify/bugs/mobile-sync-false-cancelled/assessment.md`).
+- [x] T047 Preserve unique current-session batches, coalesce repeated statuses and separate explicit cancellation from internal/account/session errors.
+- [x] T048 Verify both failing-before/passing-after regressions and all affected sync checks (32 passed); record the original account-reproduction and installed-version limits in `.specify/bugs/mobile-sync-false-cancelled/test.md`.

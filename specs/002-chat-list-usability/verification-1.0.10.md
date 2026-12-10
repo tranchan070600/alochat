@@ -38,3 +38,7 @@ Suggested acceptance: drag folders up/down, inspect long names in a narrow windo
 ## User acceptance
 
 On 2026-12-10 the user confirmed that testing was successful ("Tôi test ổn rồi") and explicitly requested committing the changes and pushing to `feat/windows-support` on their fork. Before committing, all recorded Rust source, manifest and lockfile hashes were checked against the installed 1.0.10 build and still matched.
+
+## Subsequent sync report
+
+Before the requested push, the user reported that the phone completed sync while the desktop displayed Cancelled. The follow-up is documented in `.specify/bugs/mobile-sync-false-cancelled/`. Its source changes and synthetic verification are separate from the earlier installed build and acceptance above. The 1.0.10 binaries were not rebuilt or replaced during this investigation.
