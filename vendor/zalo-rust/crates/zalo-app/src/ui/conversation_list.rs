@@ -455,6 +455,22 @@ pub(super) fn request_scroll_to_top(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+pub(super) fn reset_to_default(ctx: &egui::Context, state: &mut AppState) {
+    clear_global_search(state);
+    state.conv_filter = ConvFilter::Priority;
+    state.selected_label_filter = None;
+    state.selected_label_ids.clear();
+    state.scroll_to_selected_conv = false;
+    ctx.data_mut(|d| {
+        d.remove_temp::<ConvExtraFilter>(conv_extra_filter_id());
+        d.remove_temp::<SearchUiState>(search_ui_state_id());
+        d.remove_temp::<SearchCustomDateRange>(search_custom_date_id());
+        d.insert_temp(recent_searches_open_id(), false);
+    });
+    ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("zalo_global_search")));
+    request_scroll_to_top(ctx);
+}
+
 pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
     let pal = theme::resolve_palette(
         state.theme,
@@ -5696,7 +5712,11 @@ fn draw_conversation_row_inner(
                             break_anywhere: true,
                             overflow_character: Some('…'),
                         };
-                        ui.add(Label::new(title_job).selectable(false));
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(title_max_w, top_h),
+                            Layout::left_to_right(Align::Center),
+                            |ui| { ui.add(Label::new(title_job).selectable(false).truncate()); },
+                        );
                         if is_oa_verified {
                             let (oa_rect, oa_resp) =
                                 ui.allocate_exact_size(Vec2::new(16.0, 14.0), Sense::hover());

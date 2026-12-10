@@ -23,3 +23,11 @@
 - [x] T015 Verify the reported layout and related interactions, review rendered variants, and build/validate the 1.0.4 installer.
 - [x] T016 Assess and fix message-menu hover retention; add consistent icon menu rows and put the reaction action first.
 - [x] T017 Place reaction pills at the bubble's lower-left and verify message actions/reactions before the final T015 package.
+
+## 2026-12-10 follow-up
+
+- [x] T018 Assess reselected Messages defaults and overlapping narrow-window controls.
+- [x] T019 Implement sidebar reset and the upper-divider collapse/expand control, preserving drafts and drag behavior.
+- [x] T020 Budget header/composer controls and long conversation titles; retain actions through overflow menus.
+- [x] T021 Verify reset, pointer targets, overflow actions and renders across widths/themes; run regressions and record results (376 app library tests passed; actual egui captures inspected).
+- [x] T022 Build and verify release 1.0.8, reinstall on request while preserving profile data, and record the user's successful acceptance test.

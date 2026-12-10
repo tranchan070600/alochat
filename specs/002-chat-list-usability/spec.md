@@ -35,3 +35,10 @@ The same release must include the user's subsequent message-level feedback: add 
 The user's acceptance feedback supersedes 1.0.6's drag-to-reopen restriction. Full conversation rows must never be narrower than the readable minimum (320 logical px). Dragging below it snaps directly to the fixed 76px avatar rail; dragging outward from the rail snaps directly to the readable minimum, then allows normal resizing up to 440px. There must be no intermediate stretched-avatar state, including while holding or reversing a drag. Preserve explicit search expansion, selection/drafts and other row interactions. Verify the live rendered width on every input frame, not only persisted width after releasing the mouse.
 
 Also correct the top-left account avatar paint order: its border must stay behind the online indicator and its background-colored separator, with no line crossing the green dot.
+
+## 2026-12-10 navigation and narrow-window correction
+
+- Reselecting the active Messages rail button resets the conversation list to Priority, clears search/classification/secondary filters, and scrolls to the beginning. This supersedes the 1.0.3 filter-preservation rule for that button only. Preserve the open conversation, drafts, panel mode and Cloud restoration behavior; no network reload.
+- Add a labelled collapse/expand chevron at the upper border between the list/sync panel and chat. Collapse to 76px; expand to the 320px readable minimum. Preserve splitter drag snapping and search expansion.
+- At narrow window widths, title, badges and header action targets must not overlap. Overflow actions remain available in an icon-and-text menu. Composer actions must fit the space remaining after mic/translation, with overflow in More. Conversation names must truncate before timestamps and the row More button.
+- Verify production egui interactions and rendered layouts using synthetic data, including long names, both themes, enlarged text and popouts. Keep installation/push separate from this correction.

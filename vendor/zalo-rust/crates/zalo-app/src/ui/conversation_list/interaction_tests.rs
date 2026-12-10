@@ -11,6 +11,8 @@ mod navigation_tests;
 mod message_tests;
 #[path = "panel_snap_tests.rs"]
 mod panel_snap_tests;
+#[path = "responsive_tests.rs"]
+mod responsive_tests;
 #[path = "preview.rs"]
 mod preview;
 
@@ -31,6 +33,7 @@ struct Harness {
     platform_commands: Vec<egui::OutputCommand>,
     popout_thread: Option<ThreadKey>,
     force_second_pass: bool,
+    widgets: Vec<(String, Rect)>,
 }
 
 impl Harness {
@@ -58,6 +61,7 @@ impl Harness {
 
     fn new(count: usize) -> Self {
         let ctx = egui::Context::default();
+        ctx.enable_accesskit();
         theme::apply_theme(&ctx, theme::ThemeMode::Dark);
         let mut fonts = egui::FontDefinitions::default();
         let proportional = fonts.families[&FontFamily::Proportional].clone();
@@ -108,6 +112,7 @@ impl Harness {
             platform_commands: Vec::new(),
             popout_thread: None,
             force_second_pass: false,
+            widgets: vec![],
         }
     }
 
@@ -153,6 +158,17 @@ impl Harness {
             assert_eq!(output.platform_output.num_completed_passes, 2);
         }
         self.panel = panel;
+        self.widgets.clear();
+        if let Some(update) = &output.platform_output.accesskit_update {
+            for (_, node) in &update.nodes {
+                if let (Some(label), Some(bounds)) = (node.label(), node.bounds()) {
+                    self.widgets.push((label.to_owned(), Rect::from_min_max(
+                        pos2(bounds.x0 as f32, bounds.y0 as f32),
+                        pos2(bounds.x1 as f32, bounds.y1 as f32),
+                    )));
+                }
+            }
+        }
         self.platform_commands = output.platform_output.commands.clone();
         self.text.clear();
         self.rects.clear();

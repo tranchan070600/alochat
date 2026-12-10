@@ -99,7 +99,9 @@ pub(super) fn show_panel(
         .data_mut(|d| d.remove_temp::<bool>(expand_id()))
         .unwrap_or(false);
     let resize_id = ui.make_persistent_id("conv_list_splitter");
-    let width = panel_width(ui, resize_id, expand);
+    let toggle_id = ui.make_persistent_id("conv_list_toggle");
+    let requested_width = ui.ctx().data_mut(|d| d.remove_temp::<f32>(toggle_id));
+    let width = requested_width.unwrap_or_else(|| panel_width(ui, resize_id, expand));
     let panel = egui::Panel::left("conv_list")
         // Resolve snapping before layout; the built-in resize path would draw
         // intermediate widths and only persist its new size on mouse release.
@@ -121,7 +123,7 @@ pub(super) fn show_panel(
     let rect = response.response.rect;
     let grab = ui.style().interaction.resize_grab_radius_side;
     let handle = Rect::from_min_max(
-        Pos2::new(rect.right() - grab, rect.top()),
+        Pos2::new(rect.right() - grab, rect.top() + 32.0),
         Pos2::new(rect.right() + grab, rect.bottom()),
     );
     let splitter = ui.interact(handle, resize_id, Sense::click_and_drag());
@@ -144,6 +146,48 @@ pub(super) fn show_panel(
         ui.ctx()
             .memory_mut(|m| m.request_focus(egui::Id::unique("zalo_global_search")));
     }
+    let compact = width < COMPACT_THRESHOLD;
+    egui::Area::new(toggle_id.with("area"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(rect.right() - 12.0, rect.top() + 4.0))
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let response = icons::icon_button(
+                ui,
+                Vec2::splat(24.0),
+                16.0,
+                if compact {
+                    IconKind::ChevronRight
+                } else {
+                    IconKind::ChevronLeft
+                },
+                pal.text_secondary,
+                pal.sidebar_bg,
+                pal.hover_bg,
+                pal.selected_bg,
+                false,
+                6.0,
+                if compact {
+                    "Mở rộng danh sách chat"
+                } else {
+                    "Thu gọn danh sách chat"
+                },
+            );
+            if response.clicked() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        toggle_id,
+                        if compact {
+                            MIN_EXPANDED_WIDTH
+                        } else {
+                            MIN_WIDTH
+                        },
+                    );
+                    d.remove_temp::<PanelDrag>(resize_id.with("gesture"));
+                });
+                ui.ctx().request_repaint();
+            }
+        });
 }
 
 pub(super) fn compact_header(ui: &mut egui::Ui, pal: &ZaloPalette, lang: &str) {

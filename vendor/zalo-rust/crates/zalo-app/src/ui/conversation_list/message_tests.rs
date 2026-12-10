@@ -119,7 +119,13 @@ impl Harness {
         let pal = self.palette();
         self.rects
             .iter()
-            .filter(|(r, c)| *c == pal.reaction_bg && r.height() >= 24.0 && r.height() < 40.0)
+            // Sidebar controls can share reaction colors in the light theme.
+            .filter(|(r, c)| {
+                r.left() >= self.panel.right()
+                    && *c == pal.reaction_bg
+                    && r.height() >= 24.0
+                    && r.height() < 40.0
+            })
             .map(|(r, _)| *r)
             .collect()
     }
