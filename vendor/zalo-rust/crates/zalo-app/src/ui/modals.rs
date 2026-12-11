@@ -1,5 +1,9 @@
 #[path = "modals/label_color.rs"]
 mod label_color;
+#[path = "modals/contact_activity.rs"]
+mod contact_activity;
+#[path = "modals/removed_archive.rs"]
+mod removed_archive;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
@@ -402,6 +406,8 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
     let mut modal = std::mem::replace(&mut state.modal, ModalKind::None);
 
     let keep_open = match &modal {
+        ModalKind::ContactActivity => contact_activity::draw(ui, state, runtime, &pal),
+        ModalKind::RemovedArchive => removed_archive::draw(ui,state,runtime,&pal),
         ModalKind::None => false,
         ModalKind::ProfileAndLogout => draw_profile_modal(ui, state, runtime, &pal),
         ModalKind::AddFriend { .. } => draw_add_friend_modal(ui, state, runtime, &pal, &mut modal),
@@ -4551,6 +4557,7 @@ fn draw_settings_modal(
                                         runtime.send(UiCommand::DownloadAndInstallAppUpdate {
                                             asset_api_url: api_url,
                                             asset_name,
+                                            manifest: state.app_update.manifest.clone(),
                                         });
                                     }
                                 });
@@ -7011,6 +7018,14 @@ fn draw_settings_privacy_tab(
                 )
                 .changed()
             {
+                *settings_changed = true;
+            }
+            if ui.checkbox(&mut state.settings.send_delivered_enabled,
+                tr(&lang, "Gửi trạng thái 'Đã nhận' từ máy này")).changed() {
+                *settings_changed = true;
+            }
+            if ui.checkbox(&mut state.settings.send_seen_enabled,
+                tr(&lang, "Gửi trạng thái 'Đã xem' từ máy này")).changed() {
                 *settings_changed = true;
             }
             if ui
@@ -17435,7 +17450,7 @@ fn draw_poll_voters_modal(
     modal: &ModalKind,
 ) -> bool {
     let ModalKind::PollVoters {
-        group_id: _,
+        group_id,
         poll_id,
     } = modal
     else {
@@ -17469,7 +17484,7 @@ fn draw_poll_voters_modal(
         }
         ui.add_space(8.0);
 
-        if let Some(poll) = detail {
+        if let Some(poll) = detail.as_ref() {
             let user_voted = poll.options.iter().any(|o| {
                 o.voted || (!state.self_uid.is_empty() && o.voters.iter().any(|v| v == &state.self_uid))
             });
@@ -17653,6 +17668,15 @@ fn draw_poll_voters_modal(
         ui.add_space(12.0);
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr(&lang, "Đóng")).clicked() {
+                keep_open = false;
+            }
+            if let Some(poll) = detail.as_ref()
+                && !group_id.is_empty()
+                && ui.button(tr(&lang, "Nhân bản bình chọn"))
+                    .on_hover_text(tr(&lang, "Tạo bản nháp mới để chỉnh sửa trước khi gửi"))
+                    .clicked()
+            {
+                state.modal = crate::poll_draft::duplicate_poll(group_id, poll);
                 keep_open = false;
             }
         });
@@ -21388,7 +21412,26 @@ fn draw_incoming_call_modal(
             );
         });
 
-        ui.add_space(16.0);
+        ui.add_space(12.0);
+        ui.menu_button(tr(&lang, "Từ chối và soạn trả lời"), |ui| {
+            for reply in ["Mình đang bận, lát nữa gọi lại nhé.", "Mình sẽ nhắn lại sau nhé."] {
+                if ui.button(tr(&lang, reply)).clicked() {
+                    runtime.send(UiCommand::SendCallAction {
+                        action: CallSignalingAction::Cancel, uid: target_uid.clone(),
+                        group_id: detail.group_id.clone(), call_id: detail.call_id.clone(), is_video: detail.is_video,
+                    });
+                    let key=ThreadKey::user(&target_uid);
+                    let draft=state.drafts.entry(key.clone()).or_default();
+                    if !draft.text.trim().is_empty() {draft.text.push('\n');}
+                    draft.text.push_str(tr(&lang,reply));
+                    contacts_view::open_thread(state,runtime,key,false);
+                    state.incoming_call=None;
+                    keep_open=false;
+                    ui.close();
+                }
+            }
+        });
+        ui.add_space(8.0);
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr(&lang, "Đóng")).clicked() {
                 keep_open = false;

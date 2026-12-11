@@ -371,7 +371,14 @@ impl ZaloClient {
         seen: bool,
         items: &[E2eeDeliveredItem],
     ) -> Result<serde_json::Value> {
-        let params = build_e2ee_delivered_params(seen, items)?;
+        // Failed-decryption ACKs drive protocol recovery, not a successful delivery indicator.
+        let filtered;
+        let items = if self.sends_delivered_receipts() { items } else {
+            filtered = items.iter().filter(|item| item.err.is_some_and(|err| err != 0)).cloned().collect::<Vec<_>>();
+            if filtered.is_empty() { return Ok(serde_json::json!({"err": 0, "suppressed": true})); }
+            &filtered
+        };
+        let params = build_e2ee_delivered_params(seen && self.sends_seen_receipts(), items)?;
         self.post_e2ee_endpoint("/api/e2ee/pc/t/message/delivered", &params)
             .await
     }
@@ -382,6 +389,7 @@ impl ZaloClient {
         sender_id: &str,
         items: &[E2eeDeliveredItem],
     ) -> Result<serde_json::Value> {
+        if !self.sends_seen_receipts() { return Ok(serde_json::json!({"err": 0, "suppressed": true})); }
         let params = build_e2ee_seen_params(sender_id, items, self.imei())?;
         self.post_e2ee_endpoint("/api/e2ee/pc/t/message/seen", &params)
             .await
@@ -657,6 +665,7 @@ impl ZaloClient {
         &self,
         items: &[serde_json::Value],
     ) -> Result<serde_json::Value> {
+        if !self.sends_delivered_receipts() { return Ok(serde_json::json!({"err": 0, "suppressed": true})); }
         let params = build_e2ee_group_delivered_params(items)?;
         self.post_e2ee_group_endpoint("/api/e2ee/pc/t/group/delivered", &params)
             .await
@@ -667,6 +676,7 @@ impl ZaloClient {
         &self,
         items: &[serde_json::Value],
     ) -> Result<serde_json::Value> {
+        if !self.sends_seen_receipts() { return Ok(serde_json::json!({"err": 0, "suppressed": true})); }
         let params = build_e2ee_group_seen_params(items, self.imei())?;
         self.post_e2ee_group_endpoint("/api/e2ee/pc/t/group/seen", &params)
             .await

@@ -1,6 +1,7 @@
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     println!("cargo:rerun-if-env-changed=ALOCHAT_VERSION");
+    println!("cargo:rerun-if-env-changed=ALOCHAT_UPDATER_PUBLIC_KEY");
     let app_version = std::env::var("ALOCHAT_VERSION")
         .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
     let app_version = app_version.trim().trim_start_matches('v');

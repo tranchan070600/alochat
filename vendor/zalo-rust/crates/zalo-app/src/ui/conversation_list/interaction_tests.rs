@@ -25,6 +25,8 @@ mod gif_picker_tests;
 mod folder_tests;
 #[path = "preview.rs"]
 mod preview;
+#[path = "parity_tests.rs"]
+mod parity_tests;
 
 struct Harness {
     ctx: egui::Context,

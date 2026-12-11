@@ -77,20 +77,26 @@ fn ws_indicator_spec(
 }
 
 pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
-    let pal = theme::resolve_palette(
+    crate::ui::conversation_list::folders::layout::apply_pending(ui.ctx(), state, runtime);
+    let merged = state.settings.compact_navigation && state.nav_tab == NavTab::Messages;
+    let mut pal = theme::resolve_palette(
         state.theme,
         state.settings.accent_preset,
         state.settings.high_contrast_override,
     );
+    if merged {
+        // Folder colors and labels use the sidebar palette in both themes.
+        pal.nav_rail_bg = pal.sidebar_bg;
+    }
 
     egui::Panel::left("nav_rail")
         .resizable(false)
-        .exact_size(64.0)
+        .exact_size(if merged { 76.0 } else { 64.0 })
         .show_separator_line(false)
         .frame(
             Frame::new()
                 .fill(pal.nav_rail_bg)
-                .inner_margin(Margin::symmetric(10, 14)),
+                .inner_margin(Margin::symmetric(if merged { 4 } else { 10 }, 14)),
         )
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -178,6 +184,12 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
                         ui.close();
                     }
                 });
+
+                if merged {
+                    ui.add_space(6.0);
+                    crate::ui::conversation_list::folders::draw_merged(ui, state, runtime);
+                    return;
+                }
 
                 ui.add_space(16.0);
 
@@ -697,6 +709,12 @@ fn draw_nav_quick_tools_menu(
     }
     if ui.button(tr(&lang, "Lịch hẹn")).clicked() {
         state.modal = ModalKind::CalendarModal;
+        ui.close();
+    }
+    if ui.button(tr(&lang,"Tin đã thu hồi / đã xóa")).clicked() {
+        state.removed_archive.loaded=false;
+        state.removed_archive.error=None;
+        state.modal=ModalKind::RemovedArchive;
         ui.close();
     }
     if ui.button(tr(&lang, "Tài liệu của tôi")).clicked() {

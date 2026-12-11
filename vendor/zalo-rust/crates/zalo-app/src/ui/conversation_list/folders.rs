@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "folders/layout.rs"]
+pub(crate) mod layout;
 #[path = "folders/reorder.rs"]
 mod reorder;
 
@@ -185,21 +187,14 @@ fn folder_button(
 }
 
 pub(crate) fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
-    if state.nav_tab != NavTab::Messages {
+    if state.nav_tab != NavTab::Messages || state.settings.compact_navigation {
         return;
     }
-    // Keep the rail and the existing multi-label popup in sync, also in avatar mode.
-    sync_and_prune_selected_labels(state);
     let pal = theme::resolve_palette(
         state.theme,
         state.settings.accent_preset,
         state.settings.high_contrast_override,
     );
-    let lang = state.settings.ui_language.clone();
-    let (all, totals) = counts(state);
-    let labels = state.labels.clone();
-    let reorderable = labels.iter().all(|label| label.id.parse::<i64>().is_ok());
-    let mut dropped = None;
     egui::Panel::left("chat_folders")
         .resizable(false)
         .exact_size(76.0)
@@ -216,93 +211,132 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHan
                 rect.y_range(),
                 Stroke::new(1.0, pal.border),
             );
-            ui.spacing_mut().item_spacing.y = 3.0;
-            let all_btn = ui
-                .push_id("all", |ui| {
-                    folder_button(
-                        ui,
-                        &pal,
-                        tr(&lang, "Tất cả"),
-                        tr(&lang, "Tất cả thư mục"),
-                        IconKind::Chat,
-                        pal.text_secondary,
-                        state.selected_label_ids.is_empty(),
-                        all.unread,
-                        false,
-                    )
-                })
-                .inner
-                .on_hover_text(all.tooltip(&lang, tr(&lang, "Tất cả thư mục")));
-            if all_btn.clicked() {
-                select(ui.ctx(), state, None);
-            }
+            layout::toggle(ui, state, false);
+            draw_contents(ui, state, runtime, false);
+        });
+}
 
-            let footer_h =
-                button_height(&name_galley(ui, tr(&lang, "Quản lý"), pal.text_secondary));
-            let scroll_h = (ui.available_height() - footer_h - 9.0).max(0.0);
-            egui::ScrollArea::vertical()
-                .id_salt(("chat_folders_scroll", &state.self_uid))
-                .max_height(scroll_h)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    reorder::edge_scroll(ui, &state.self_uid);
-                    for label in &labels {
-                        let name = label_display_text(label);
-                        let tooltip = totals
-                            .get(&label.id)
-                            .copied()
-                            .unwrap_or_default()
-                            .tooltip(&lang, &name);
-                        let accessible = format!("{}: {name}", tr(&lang, "Thư mục"));
-                        let response = ui
-                            .push_id(&label.id, |ui| {
-                                folder_button(
-                                    ui,
-                                    &pal,
-                                    &name,
-                                    &accessible,
-                                    IconKind::Folder,
-                                    parse_hex_color(&label.color, pal.text_secondary),
-                                    state.selected_label_ids.contains(&label.id),
-                                    totals.get(&label.id).map_or(0, |c| c.unread),
-                                    reorderable,
-                                )
-                            })
-                            .inner
-                            .on_hover_text(tooltip);
-                        if response.clicked() {
-                            select(ui.ctx(), state, Some(&label.id));
-                        }
-                        if reorderable {
-                            if let Some(action) =
-                                reorder::handle_drag(ui, &response, label, &state.self_uid, &pal)
-                            {
-                                dropped = Some(action);
-                            }
-                        }
-                    }
-                });
-            ui.separator();
-            let response = ui
-                .push_id("manage", |ui| {
-                    folder_button(
-                        ui,
-                        &pal,
-                        tr(&lang, "Quản lý"),
-                        tr(&lang, "Quản lý thư mục"),
-                        IconKind::Edit,
-                        pal.text_secondary,
-                        false,
-                        0,
-                        false,
-                    )
-                })
-                .inner
-                .on_hover_text(tr(&lang, "Tạo, sửa và sắp xếp phân loại"));
-            if response.clicked() {
+pub(crate) fn draw_merged(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle) {
+    layout::toggle(ui, state, true);
+    draw_contents(ui, state, runtime, true);
+}
+
+fn draw_contents(ui: &mut egui::Ui, state: &mut AppState, runtime: &RuntimeHandle, merged: bool) {
+    if state.nav_tab != NavTab::Messages {
+        return;
+    }
+    // Keep the rail and the existing multi-label popup in sync, also in avatar mode.
+    sync_and_prune_selected_labels(state);
+    let pal = theme::resolve_palette(
+        state.theme,
+        state.settings.accent_preset,
+        state.settings.high_contrast_override,
+    );
+    let lang = state.settings.ui_language.clone();
+    let (all, totals) = counts(state);
+    let labels = state.labels.clone();
+    let reorderable = labels.iter().all(|label| label.id.parse::<i64>().is_ok());
+    let mut dropped = None;
+    ui.spacing_mut().item_spacing.y = 3.0;
+    let all_btn = ui
+        .push_id("all", |ui| {
+            folder_button(
+                ui,
+                &pal,
+                tr(&lang, "Tất cả"),
+                tr(&lang, "Tất cả thư mục"),
+                IconKind::Chat,
+                pal.text_secondary,
+                state.selected_label_ids.is_empty(),
+                all.unread,
+                false,
+            )
+        })
+        .inner
+        .on_hover_text(all.tooltip(&lang, tr(&lang, "Tất cả thư mục")));
+    if all_btn.clicked() {
+        select(ui.ctx(), state, None);
+    }
+
+    if merged {
+        all_btn.context_menu(|ui| {
+            if ui.button(tr(&lang, "Quản lý thư mục")).clicked() {
                 manage(state);
+                ui.close();
             }
         });
+    }
+
+    let footer_h = if merged {
+        0.0
+    } else {
+        button_height(&name_galley(ui, tr(&lang, "Quản lý"), pal.text_secondary))
+    };
+    let scroll_h = (ui.available_height() - footer_h - 9.0).max(0.0);
+    egui::ScrollArea::vertical()
+        .id_salt(("chat_folders_scroll", &state.self_uid))
+        .max_height(scroll_h)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            reorder::edge_scroll(ui, &state.self_uid);
+            for label in &labels {
+                let name = label_display_text(label);
+                let tooltip = totals
+                    .get(&label.id)
+                    .copied()
+                    .unwrap_or_default()
+                    .tooltip(&lang, &name);
+                let accessible = format!("{}: {name}", tr(&lang, "Thư mục"));
+                let response = ui
+                    .push_id(&label.id, |ui| {
+                        folder_button(
+                            ui,
+                            &pal,
+                            &name,
+                            &accessible,
+                            IconKind::Folder,
+                            parse_hex_color(&label.color, pal.text_secondary),
+                            state.selected_label_ids.contains(&label.id),
+                            totals.get(&label.id).map_or(0, |c| c.unread),
+                            reorderable,
+                        )
+                    })
+                    .inner
+                    .on_hover_text(tooltip);
+                if response.clicked() {
+                    select(ui.ctx(), state, Some(&label.id));
+                }
+                if reorderable {
+                    if let Some(action) =
+                        reorder::handle_drag(ui, &response, label, &state.self_uid, &pal)
+                    {
+                        dropped = Some(action);
+                    }
+                }
+            }
+        });
+    if !merged {
+        ui.separator();
+        let response = ui
+            .push_id("manage", |ui| {
+                folder_button(
+                    ui,
+                    &pal,
+                    tr(&lang, "Quản lý"),
+                    tr(&lang, "Quản lý thư mục"),
+                    IconKind::Edit,
+                    pal.text_secondary,
+                    false,
+                    0,
+                    false,
+                )
+            })
+            .inner
+            .on_hover_text(tr(&lang, "Tạo, sửa và sắp xếp phân loại"));
+        if response.clicked() {
+            manage(state);
+        }
+    }
     if let Some((source, target, before)) = dropped {
         if let Some((labels, order)) = reorder::move_labels(&state.labels, &source, &target, before)
         {

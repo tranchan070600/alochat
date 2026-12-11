@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 build = "build.rs"
 
+[features]
+default = []
+sqlcipher = ["zalo-store/sqlcipher"]
+
 [lib]
 name = "zalo_app"
 path = "src/lib.rs"
@@ -15,6 +19,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
+base64 = "0.22"
+ring = "0.17"
+sha2 = "0.10"
 arboard = "3.7"
 chrono = "0.4"
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "system_fonts", "wgpu", "clipboard", "links", "accesskit"] }

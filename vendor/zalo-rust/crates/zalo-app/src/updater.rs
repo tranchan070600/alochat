@@ -4,6 +4,27 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
+mod authenticated;
+pub(crate) use authenticated::{UpdateManifest, MANIFEST_NAME, embedded_public_key, download_limited};
+
+pub(crate) async fn release_manifest(
+    release: &Value, tag: &str, name: &str, url: &str,
+) -> anyhow::Result<UpdateManifest> {
+    anyhow::ensure!(!embedded_public_key().is_empty(), "Bản dựng chưa cấu hình khóa xác thực cập nhật");
+    let manifest_url = release.get("assets").and_then(Value::as_array)
+        .and_then(|assets| assets.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(MANIFEST_NAME)))
+        .and_then(download_url).ok_or_else(|| anyhow::anyhow!("Bản phát hành chưa có thông tin cập nhật được ký"))?;
+    let http = zalo_proto::reqwest::Client::builder().https_only(true)
+        .connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).build()?;
+    let bytes = download_limited(&http, manifest_url, 256 * 1024).await?;
+    let manifests: Vec<UpdateManifest> = serde_json::from_slice(&bytes)?;
+    let mut matches = manifests.into_iter().filter(|m| m.filename == name
+        && m.os == std::env::consts::OS && m.arch == std::env::consts::ARCH);
+    let manifest = matches.next().ok_or_else(|| anyhow::anyhow!("Chưa có chữ ký cho gói cập nhật này"))?;
+    anyhow::ensure!(matches.next().is_none(), "Gói cập nhật có nhiều bản ghi chữ ký trùng tên");
+    manifest.verify(embedded_public_key(), tag, std::env::consts::OS, std::env::consts::ARCH, name, url)?;
+    Ok(manifest)
+}
 
 fn asset_priority(name: &str, os: &str, arch: &str) -> Option<u8> {
     match (os, arch) {

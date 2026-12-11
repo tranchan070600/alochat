@@ -7,6 +7,7 @@ pub fn tr<'a>(lang: &str, vi: &'a str) -> &'a str {
         return vi;
     }
 
+    if let Some(en) = parity::translate(vi) { return en; }
     match vi {
         "Tùy chọn:" => "Custom:",
         "Chọn màu tùy ý" => "Choose a custom color",
@@ -2080,3 +2081,5 @@ mod tests {
         }
     }
 }
+#[path = "i18n/parity.rs"]
+mod parity;

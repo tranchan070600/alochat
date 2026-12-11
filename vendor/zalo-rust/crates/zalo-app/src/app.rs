@@ -2145,6 +2145,50 @@ impl ZaloApp {
                     }
                     self.state.close_friend_uids = set;
                 }
+                AppEvent::ContactActivityLoaded { account_uid, request_id, result } => {
+                    if account_uid == self.state.self_uid && request_id == self.state.contact_activity.request_id {
+                        let manager = &mut self.state.contact_activity;
+                        manager.loading = false;
+                        match result {
+                            Ok(rows) => {
+                                manager.stats = rows.into_iter().map(|r|
+                                    (ThreadKey::from_db(&r.thread_id, r.thread_type), r)).collect();
+                                manager.loaded = true;
+                                manager.error = None;
+                            }
+                            Err(error) => manager.error = Some(error),
+                        }
+                    }
+                }
+                AppEvent::RemovedArchiveErased {account_uid,request_id,result} => {
+                    let archive=&mut self.state.removed_archive;
+                    if account_uid==self.state.self_uid && request_id==archive.request_id {
+                        archive.erasing=false;
+                        match result {
+                            Ok(count)=>{
+                                archive.messages.clear();archive.loaded=false;archive.error=None;
+                                archive.notice=Some(format!("Đã xóa nội dung lưu của {count} tin. Tệp đã tải được quản lý riêng trong Dung lượng."));
+                            },
+                            Err(error)=>archive.error=Some(error),
+                        }
+                    }
+                }
+                AppEvent::RemovedArchiveLoaded {account_uid,request_id,append,result} => {
+                    let archive=&mut self.state.removed_archive;
+                    if account_uid==self.state.self_uid && request_id==archive.request_id {
+                        archive.loading=false;
+                        match result {Ok(rows)=>{ archive.has_more=rows.len()==100;
+                            if !append {archive.messages.clear();}
+                            archive.messages.extend(rows);archive.loaded=true;archive.error=None;
+                        },Err(error)=>archive.error=Some(error)}
+                    }
+                }
+                AppEvent::ContactActionFinished { account_uid, request_id, thread, result } => {
+                    if account_uid == self.state.self_uid && request_id == self.state.contact_activity.request_id
+                        && self.state.contact_activity.complete_action(&thread, result) {
+                        if let Some(command) = self.state.contact_activity.next_action() { self.runtime.send(command); }
+                    }
+                }
                 AppEvent::CloseFriendUpdated { uid, is_close } => {
                     if let Some(user) = self.state.users.get_mut(&uid) {
                         user.is_close_friend = is_close;

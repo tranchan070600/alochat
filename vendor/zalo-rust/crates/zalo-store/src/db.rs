@@ -19,6 +19,14 @@ use crate::session::{pbkdf2_hmac_sha256, write_atomic};
 
 #[path = "db/pinned_order.rs"]
 mod pinned_order;
+#[path = "db/activity.rs"]
+mod activity;
+#[path = "db/archive.rs"]
+mod archive;
+#[cfg(feature = "sqlcipher")]
+#[path = "db/encryption.rs"]
+mod encryption;
+pub use activity::DbThreadActivity;
 
 const CURRENT_SCHEMA_VERSION: &str = "11";
 const MAX_E2EE_SIGNED_PREKEYS: i64 = 20;
@@ -407,6 +415,7 @@ const UPSERT_MESSAGE_SQL: &str = "
             ELSE MAX(messages.delivery_state, excluded.delivery_state)
         END,
         content_text = CASE
+            WHEN messages.extra_json = '{\"alochat_archive_erased\":true}' THEN ''
             WHEN excluded.msg_type IN ('chat.e2ee', 'group.e2ee')
                  AND messages.msg_type NOT IN ('chat.e2ee', 'group.e2ee')
                  AND messages.content_text != ''
@@ -414,14 +423,17 @@ const UPSERT_MESSAGE_SQL: &str = "
             ELSE excluded.content_text
         END,
         content_json = CASE
+            WHEN messages.extra_json = '{\"alochat_archive_erased\":true}' THEN ''
             WHEN excluded.msg_type IN ('chat.e2ee', 'group.e2ee')
                  AND messages.msg_type NOT IN ('chat.e2ee', 'group.e2ee')
                  AND messages.content_text != ''
             THEN messages.content_json
             ELSE excluded.content_json
         END,
-        quote_json = COALESCE(excluded.quote_json, messages.quote_json),
+        quote_json = CASE WHEN messages.extra_json = '{\"alochat_archive_erased\":true}' THEN NULL
+            ELSE COALESCE(excluded.quote_json, messages.quote_json) END,
         reactions_json = CASE
+            WHEN messages.extra_json = '{\"alochat_archive_erased\":true}' THEN '[]'
             WHEN excluded.reactions_json != '[]' AND excluded.reactions_json != ''
             THEN excluded.reactions_json
             ELSE messages.reactions_json
@@ -432,6 +444,7 @@ const UPSERT_MESSAGE_SQL: &str = "
         raw_st = excluded.raw_st,
         raw_at = excluded.raw_at,
         extra_json = CASE
+            WHEN messages.extra_json = '{\"alochat_archive_erased\":true}' THEN messages.extra_json
             WHEN excluded.extra_json != '' THEN excluded.extra_json
             ELSE messages.extra_json
         END,
@@ -1159,6 +1172,14 @@ impl ZaloDb {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         ensure_parent_dir(path)?;
+        #[cfg(not(feature = "sqlcipher"))]
+        if path.with_extension("db.key").exists() || path.with_extension("db.pending").exists() {
+            return Err(StoreError::Crypto(
+                "This profile requires a build with SQLCipher support; no data was recreated".into(),
+            ));
+        }
+        #[cfg(feature = "sqlcipher")]
+        if encryption::requires_key(path)? { return Self::open_protected(path); }
         let conn = Connection::open(path)?;
         Self::configure_and_init(conn)
     }
@@ -10067,6 +10088,15 @@ fn execute_message_upsert_with_tag(
                 } else {
                     (resolved_cli_msg_id.as_str(), normalized_cli)
                 };
+                // Preserve an explicit local archive erasure when duplicate IDs are merged.
+                tx.execute(
+                    "UPDATE messages SET content_text='',content_json='',quote_json=NULL,reactions_json='[]',
+                         extra_json='{\"alochat_archive_erased\":true}',is_deleted=1
+                     WHERE thread_id=?1 AND thread_type=?2 AND cli_msg_id=?3
+                       AND EXISTS (SELECT 1 FROM messages old WHERE old.thread_id=?1 AND old.thread_type=?2
+                           AND old.cli_msg_id=?4 AND old.extra_json='{\"alochat_archive_erased\":true}')",
+                    params![msg.thread_id,msg.thread_type,keep_cli,discard_cli],
+                )?;
                 tx.execute(
                     "DELETE FROM messages_fts WHERE rowid IN ( \
                          SELECT id FROM messages WHERE thread_id = ?1 AND thread_type = ?2 AND cli_msg_id = ?3 \
@@ -10725,6 +10755,20 @@ fn map_zcloud_item_row(row: &Row<'_>) -> rusqlite::Result<DbZCloudItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "sqlcipher"))]
+    #[test]
+    fn plain_build_never_recreates_a_missing_encrypted_profile() {
+        let root = std::env::temp_dir().join(format!("alochat-cipher-guard-{}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        for extension in ["db.key", "db.pending"] {
+            let path = root.join(format!("profile-{extension}.db"));
+            std::fs::write(path.with_extension(extension), b"synthetic marker").unwrap();
+            assert!(ZaloDb::open(&path).is_err());
+            assert!(!path.exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn sample_user(uid: &str, name: &str, is_friend: bool) -> DbUser {
         DbUser {

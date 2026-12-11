@@ -486,6 +486,8 @@ pub struct AppSettings {
     pub notifications_enabled: bool,
     pub enter_to_send: bool,
     pub font_scale: f32,
+    /// Merge classification folders into the avatar rail in the Messages workspace.
+    pub compact_navigation: bool,
     #[serde(with = "theme_mode_serde")]
     pub theme: ThemeMode,
     pub convert_emoticons: bool,
@@ -530,6 +532,10 @@ pub struct AppSettings {
     pub always_on_top: bool,
     #[serde(default = "default_true")]
     pub send_typing_enabled: bool,
+    #[serde(default = "default_true")]
+    pub send_delivered_enabled: bool,
+    #[serde(default = "default_true")]
+    pub send_seen_enabled: bool,
     #[serde(default = "default_true")]
     pub show_typing_indicator: bool,
     #[serde(default)]
@@ -640,6 +646,7 @@ impl Default for AppSettings {
             notifications_enabled: true,
             enter_to_send: true,
             font_scale: 1.0,
+            compact_navigation: false,
             theme: ThemeMode::Light,
             convert_emoticons: true,
             hide_notification_preview: false,
@@ -669,6 +676,8 @@ impl Default for AppSettings {
             spellcheck_enabled: true,
             always_on_top: false,
             send_typing_enabled: true,
+            send_delivered_enabled: true,
+            send_seen_enabled: true,
             show_typing_indicator: true,
             excel_paste_mode: ExcelPasteMode::Ask,
             use_system_proxy: false,
@@ -928,6 +937,8 @@ pub enum ConfirmAction {
 
 #[derive(Debug, Clone)]
 pub enum ModalKind {
+    ContactActivity,
+    RemovedArchive,
     None,
     ProfileAndLogout,
     AddFriend {
@@ -1771,6 +1782,8 @@ pub struct AppState {
     pub selected_label_filter: Option<String>,
     pub labels: Vec<ConversationLabel>,
     pub contacts_tab: ContactsSubTab,
+    pub contact_activity: crate::contact_activity::ActivityState,
+    pub removed_archive: crate::removed_archive::RemovedArchive,
     pub contacts_search: String,
 
     pub conversations: Vec<DbConversation>,
@@ -2024,6 +2037,7 @@ pub struct AppState {
 
 #[derive(Debug, Clone, Default)]
 pub struct AppUpdateState {
+    pub manifest: Option<crate::updater::UpdateManifest>,
     pub checking: bool,
     pub downloading: bool,
     pub status_text: String,
@@ -2061,6 +2075,8 @@ impl AppState {
             selected_label_filter: None,
             labels: Vec::new(),
             contacts_tab: ContactsSubTab::Friends,
+            contact_activity: Default::default(),
+            removed_archive: Default::default(),
             contacts_search: String::new(),
             conversations: Vec::new(),
             selected_thread: None,
@@ -3276,6 +3292,13 @@ impl AppState {
         self.qr_texture = None;
         self.nav_tab = NavTab::Messages;
         self.contacts_tab = ContactsSubTab::Friends;
+        self.removed_archive=crate::removed_archive::RemovedArchive {
+            request_id:self.removed_archive.request_id.wrapping_add(1),..Default::default()
+        };
+        let activity_generation = self.contact_activity.request_id.wrapping_add(1);
+        self.contact_activity = crate::contact_activity::ActivityState {
+            request_id: activity_generation, ..Default::default()
+        };
         self.password_login.method = LoginMethod::Qr;
         self.password_login.phone.clear();
         self.password_login.clear_sensitive();
@@ -3958,6 +3981,10 @@ pub enum UiCommand {
     ReuseAvatar(String),
     DeleteAvatars(Vec<String>),
     LoadCloseFriends,
+    LoadContactActivity { request_id: u64 },
+    LoadRemovedArchive { request_id:u64, before:Option<(i64,i64)> },
+    EraseRemovedArchive { request_id:u64, cutoff_ms:i64 },
+    ApplyContactAction { request_id: u64, thread: ThreadKey },
     SetCloseFriend {
         uid: String,
         is_close: bool,
@@ -4457,6 +4484,7 @@ pub enum UiCommand {
     DownloadAndInstallAppUpdate {
         asset_api_url: String,
         asset_name: String,
+        manifest: Option<crate::updater::UpdateManifest>,
     },
 }
 
@@ -4772,6 +4800,14 @@ pub enum AppEvent {
         blocked: bool,
     },
     CloseFriendsLoaded(HashSet<String>),
+    RemovedArchiveLoaded { account_uid:String, request_id:u64, append:bool, result:Result<Vec<DbMessage>,String> },
+    RemovedArchiveErased { account_uid:String, request_id:u64, result:Result<usize,String> },
+    ContactActionFinished { account_uid: String, request_id: u64, thread: ThreadKey, result: Result<(), String> },
+    ContactActivityLoaded {
+        account_uid: String,
+        request_id: u64,
+        result: Result<Vec<zalo_store::DbThreadActivity>, String>,
+    },
     CloseFriendUpdated {
         uid: String,
         is_close: bool,

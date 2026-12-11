@@ -1,10 +1,13 @@
 pub mod app;
 pub mod audio;
+pub mod contact_activity;
 pub mod e2ee_service;
 pub mod i18n;
 pub mod message_sync;
 mod notifications;
 pub mod platform;
+mod poll_draft;
+pub mod removed_archive;
 pub mod runtime;
 pub mod state;
 pub mod theme;

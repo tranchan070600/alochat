@@ -1,6 +1,8 @@
 mod offline_checkpoint;
 mod conversation_selection;
 mod gif_requests;
+#[path = "runtime/contact_activity.rs"]
+mod contact_activity_runtime;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, SeekFrom};
@@ -4595,7 +4597,7 @@ fn spawn_refresh_session_and_reconnect_ws(
 
 fn replace_session_client_and_restart_ws(
     sess: &mut ActiveSession,
-    new_client: ZaloClient,
+    mut new_client: ZaloClient,
     db: &ZaloDb,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     emit: &(dyn Fn(AppEvent) + Send + Sync),
@@ -4603,6 +4605,7 @@ fn replace_session_client_and_restart_ws(
     err_toast_prefix: Option<&str>,
 ) {
     sess.suspend_mobile_sync_transport();
+    new_client.inherit_receipt_preferences(&sess.client);
     sess.keepalive_stop.store(true, Ordering::Release);
     sess.client = new_client;
     sess.keepalive_stop = spawn_session_keepalive_task(
@@ -5315,6 +5318,9 @@ async fn run_coordinator(
                         emit(AppEvent::SettingsLoaded(updated));
                     }
                     UiCommand::UpdateSettings(new_settings) => {
+                        if let Some(sess) = active.as_ref() {
+                            sess.client.set_receipt_preferences(new_settings.send_delivered_enabled, new_settings.send_seen_enabled);
+                        }
                         let prev = settings_state.lock().await.clone();
                         let prev_auto = prev.auto_start_windows;
                         let mut updated = new_settings.clone();
@@ -13029,6 +13035,8 @@ async fn activate_client(
     event_tx: &mpsc::UnboundedSender<AppEvent>,
     egui_ctx: &egui::Context,
 ) -> zalo_proto::Result<ActiveSession> {
+    let receipt_settings = load_persisted_settings(db);
+    client.set_receipt_preferences(receipt_settings.send_delivered_enabled, receipt_settings.send_seen_enabled);
     let account_gen = account_generation.fetch_add(1, Ordering::AcqRel) + 1;
     let (session_event_tx, mut session_event_rx) = mpsc::unbounded_channel::<AppEvent>();
     {
@@ -29382,11 +29390,15 @@ async fn handle_authenticated_cmd(
                                 .unwrap_or_default()
                                 .to_string();
                             if !download_url.is_empty() {
-                                st.asset_api_url = Some(download_url);
-                                st.asset_name = Some(name);
-                                st.status_text = format!(
-                                    "Có bản mới {tag} (hiện tại v{current}). Bấm nút cập nhật để tải gói cài đặt."
-                                );
+                                match crate::updater::release_manifest(&json, &tag, &name, &download_url).await {
+                                    Ok(manifest) => {
+                                        st.manifest = Some(manifest);
+                                        st.asset_api_url = Some(download_url);
+                                        st.asset_name = Some(name);
+                                        st.status_text = format!("Có bản mới {tag}; đã xác thực chữ ký. Gói tải sẽ được kiểm tra SHA-256 trước khi cài.");
+                                    }
+                                    Err(error) => st.status_text = format!("Có bản mới {tag}, nhưng chưa thể xác thực: {error}."),
+                                }
                             } else {
                                 st.status_text = format!("Có bản mới {tag}, nhưng chưa có đường dẫn tải hợp lệ.");
                             }
@@ -29408,11 +29420,13 @@ async fn handle_authenticated_cmd(
         UiCommand::DownloadAndInstallAppUpdate {
             asset_api_url,
             asset_name,
+            manifest,
         } => {
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
                 let mut st = crate::state::AppUpdateState {
+                    manifest: manifest.clone(),
                     downloading: true,
                     asset_api_url: Some(asset_api_url.clone()),
                     asset_name: Some(asset_name.clone()),
@@ -29422,35 +29436,24 @@ async fn handle_authenticated_cmd(
                 let _ = tx_clone.send(AppEvent::AppUpdateStatus(st.clone()));
                 ctx_clone.request_repaint();
 
-                let http = zalo_proto::reqwest::Client::new();
-                let mut req = http
-                    .get(&asset_api_url)
-                    .header("User-Agent", "AloChat-Updater");
-                if asset_api_url.starts_with("https://api.github.com/") {
-                    req = req.header("Accept", "application/octet-stream");
-                }
-
-                let bytes = match req.send().await {
-                    Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-                        Ok(b) => b,
-                        Err(err) => {
-                            st.downloading = false;
-                            st.status_text = format!("Lỗi tải dữ liệu cập nhật: {err}");
-                            let _ = tx_clone.send(AppEvent::AppUpdateStatus(st));
-                            ctx_clone.request_repaint();
-                            return;
-                        }
-                    },
-                    Ok(resp) => {
+                let verified_download: anyhow::Result<Vec<u8>> = async {
+                    let manifest = manifest.as_ref().ok_or_else(|| anyhow::anyhow!("Missing signed update manifest"))?;
+                    manifest.verify(crate::updater::embedded_public_key(), &manifest.version,
+                        std::env::consts::OS, std::env::consts::ARCH, &asset_name, &asset_api_url)?;
+                    anyhow::ensure!(is_newer_semver(&manifest.version, crate::state::current_app_version()),
+                        "Update version is not newer than the installed version");
+                    let http = zalo_proto::reqwest::Client::builder().https_only(true)
+                        .connect_timeout(std::time::Duration::from_secs(15))
+                        .timeout(std::time::Duration::from_secs(180)).build()?;
+                    let bytes = crate::updater::download_limited(&http, &asset_api_url, manifest.size).await?;
+                    manifest.verify_package(&bytes)?;
+                    Ok(bytes)
+                }.await;
+                let bytes = match verified_download {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
                         st.downloading = false;
-                        st.status_text = format!("Không tải được bản cập nhật (HTTP {}).", resp.status().as_u16());
-                        let _ = tx_clone.send(AppEvent::AppUpdateStatus(st));
-                        ctx_clone.request_repaint();
-                        return;
-                    }
-                    Err(err) => {
-                        st.downloading = false;
-                        st.status_text = format!("Lỗi kết nối khi tải: {err}");
+                        st.status_text = format!("Không thể tải và xác thực bản cập nhật: {error}");
                         let _ = tx_clone.send(AppEvent::AppUpdateStatus(st));
                         ctx_clone.request_repaint();
                         return;
@@ -31269,6 +31272,62 @@ async fn handle_authenticated_cmd(
                     let _ = tx_clone.send(AppEvent::CloseFriendsLoaded(set));
                     ctx_clone.request_repaint();
                 }
+            });
+        }
+        UiCommand::LoadContactActivity { request_id } => {
+            let db = db.clone();
+            let account_uid = sess.client.uid().to_string();
+            let tx = event_tx.clone();
+            let ctx = egui_ctx.clone();
+            tokio::spawn(async move {
+                let result = contact_activity_runtime::local_query(move || db.local_message_activity()).await;
+                let _ = tx.send(AppEvent::ContactActivityLoaded { account_uid, request_id, result });
+                ctx.request_repaint();
+            });
+        }
+        UiCommand::LoadRemovedArchive { request_id, before } => {
+            let db=db.clone();let account_uid=sess.client.uid().to_string();
+            let tx=event_tx.clone();let ctx=egui_ctx.clone();
+            tokio::spawn(async move {
+                let result=contact_activity_runtime::local_query(move ||db.local_removed_messages(before,100,Utc::now().timestamp_millis())).await;
+                let _=tx.send(AppEvent::RemovedArchiveLoaded {account_uid,request_id,append:before.is_some(),result});
+                ctx.request_repaint();
+            });
+        }
+        UiCommand::EraseRemovedArchive { request_id, cutoff_ms } => {
+            let db=db.clone();let account_uid=sess.client.uid().to_string();
+            let tx=event_tx.clone();let ctx=egui_ctx.clone();
+            tokio::spawn(async move {
+                // A write returns its committed result; do not report a timeout while it can still commit.
+                let result=tokio::task::spawn_blocking(move ||db.erase_local_removed_before(cutoff_ms))
+                    .await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
+                let _=tx.send(AppEvent::RemovedArchiveErased {account_uid,request_id,result});
+                ctx.request_repaint();
+            });
+        }
+        UiCommand::ApplyContactAction { request_id, thread } => {
+            let client = sess.client.clone();
+            let db = db.clone();
+            let tx = event_tx.clone();
+            let ctx = egui_ctx.clone();
+            let active_thread = Arc::clone(&sess.active_thread);
+            tokio::spawn(async move {
+                let result = tokio::time::timeout(std::time::Duration::from_secs(30),
+                    contact_activity_runtime::apply(&client, &db, &thread)).await
+                    .map_err(|_| "Hết thời gian chờ; kiểm tra lại trạng thái liên hệ trước khi thử lại".to_string())
+                    .and_then(|r| r.map_err(|e| e.to_string()));
+                if result.is_ok() {
+                    if thread.thread_type == ThreadType::Group {
+                        let mut active = active_thread.lock().await;
+                        if active.as_ref() == Some(&thread) { *active = None; }
+                        let _ = tx.send(AppEvent::GroupDispersedOrLeft(thread.thread_id.clone()));
+                    }
+                    if let Ok(users) = db.list_all_users() { let _ = tx.send(AppEvent::UsersUpdated(users)); }
+                    if let Ok(groups) = db.list_groups() { let _ = tx.send(AppEvent::GroupsUpdated(groups)); }
+                    if let Ok(conversations) = db.list_conversations() { let _ = tx.send(AppEvent::ConversationsUpdated(conversations)); }
+                }
+                let _ = tx.send(AppEvent::ContactActionFinished { account_uid: client.uid().to_string(), request_id, thread, result });
+                ctx.request_repaint();
             });
         }
         UiCommand::SetCloseFriend { uid, is_close } => {

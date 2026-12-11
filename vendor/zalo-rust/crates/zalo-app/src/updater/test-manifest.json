@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "v9.0.0",
+  "os": "windows",
+  "arch": "x86_64",
+  "filename": "AloChat-windows-x86_64-setup.exe",
+  "url": "https://example.invalid/setup.exe",
+  "size": 7,
+  "sha256": "bc4a71180870f7945155fbb02f4b0a2e3faa2a62d6d31b7039013055ed19869a",
+  "signature": "zRSZgmP6+Y+U3ADHiL7jt7UokS+VpoGGYUsA0aFM6hdYhX5M48h7W8kzkoJbwH5H3P/Q86sY+GUuWfarQrQbAA=="
+}

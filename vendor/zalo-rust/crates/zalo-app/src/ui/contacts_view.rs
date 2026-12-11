@@ -640,6 +640,13 @@ fn draw_detail_header_actions(
     group_sort: &mut GroupSortMode,
 ) {
     let lang = state.settings.ui_language.clone();
+    if matches!(state.contacts_tab, ContactsSubTab::Friends | ContactsSubTab::Groups)
+        && secondary_button(ui, pal, tr(&lang, "Tương tác")).clicked() {
+        state.contact_activity.groups = state.contacts_tab == ContactsSubTab::Groups;
+        state.contact_activity.loaded = false;
+        state.contact_activity.error = None;
+        state.modal = ModalKind::ContactActivity;
+    }
     match state.contacts_tab {
         ContactsSubTab::Friends => {
             let sort_label = if *sort_desc {
@@ -3342,7 +3349,7 @@ fn is_locked_hidden_thread(state: &AppState, key: &ThreadKey) -> bool {
     })
 }
 
-fn open_thread(state: &mut AppState, runtime: &RuntimeHandle, key: ThreadKey, open_drawer: bool) {
+pub(super) fn open_thread(state: &mut AppState, runtime: &RuntimeHandle, key: ThreadKey, open_drawer: bool) {
     if is_locked_hidden_thread(state, &key) {
         if state.selected_thread.as_ref() == Some(&key) {
             state.selected_thread = None;

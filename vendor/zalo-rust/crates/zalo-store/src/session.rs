@@ -727,7 +727,7 @@ impl Drop for LocalAllocGuard {
 }
 
 #[cfg(windows)]
-fn protect_bytes(plaintext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn protect_bytes(plaintext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
     };
@@ -782,7 +782,7 @@ fn protect_bytes(plaintext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn unprotect_bytes(ciphertext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn unprotect_bytes(ciphertext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
     };
@@ -836,24 +836,24 @@ fn unprotect_bytes(ciphertext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
-fn protect_bytes(plaintext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn protect_bytes(plaintext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
     macos_vault::protect_bytes(plaintext, entropy)
 }
 
 #[cfg(target_os = "macos")]
-fn unprotect_bytes(ciphertext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn unprotect_bytes(ciphertext: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
     macos_vault::unprotect_bytes(ciphertext, entropy)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn protect_bytes(_plaintext: &[u8], _entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn protect_bytes(_plaintext: &[u8], _entropy: &[u8]) -> Result<Vec<u8>> {
     Err(StoreError::Crypto(
         "DPAPI session encryption requires Windows".to_string(),
     ))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn unprotect_bytes(_ciphertext: &[u8], _entropy: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn unprotect_bytes(_ciphertext: &[u8], _entropy: &[u8]) -> Result<Vec<u8>> {
     Err(StoreError::Crypto(
         "DPAPI session decryption requires Windows".to_string(),
     ))

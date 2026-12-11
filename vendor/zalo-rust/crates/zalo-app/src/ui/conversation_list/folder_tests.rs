@@ -48,6 +48,109 @@ fn folder_ui() -> Harness {
     h
 }
 
+#[test]
+fn folded_navigation_toggles_without_losing_folder_chat_or_draft() {
+    let mut h = folder_ui();
+    h.preview.as_ref().unwrap().save("navigation-initial",h.screen_size);
+    h.click(widget(&h, "Thư mục: Công việc").center());
+    h.settle();
+    assert_eq!(h.state.selected_label_ids,["1"], "initial folder click");
+    let original_left = h.panel.left();
+    let selected = h.state.selected_thread.clone();
+    h.clear_commands();
+    h.click(widget(&h, "Thu gọn thanh bên").center());
+    h.settle();
+    h.preview.as_ref().unwrap().save("navigation-merged-dark",h.screen_size);
+    assert!(h.state.settings.compact_navigation);
+    assert!(h.panel.left() < original_left - 40.0);
+    assert_eq!(h.state.selected_thread, selected);
+    assert_eq!(h.state.selected_label_ids, ["1"]);
+    assert_eq!(h.state.active_draft().unwrap().text, "Preserve folder draft");
+    assert_eq!(h.widgets.iter().filter(|(name,_)| name == "Tất cả thư mục").count(), 1);
+    for hidden in ["Tin nhắn", "Danh bạ", "Công việc", "Cloud", "Công cụ", "Giao diện", "Cài đặt", "Quản lý thư mục"] {
+        assert!(!h.widgets.iter().any(|(name,_)| name == hidden), "visible menu in merged rail: {hidden}");
+    }
+    let avatar = widget(&h,"AloChat");
+    let all = widget(&h,"Tất cả thư mục");
+    assert!(all.top() > avatar.bottom());
+    assert!((all.center().x - avatar.center().x).abs() < 2.0);
+    assert!(widget(&h,"Mở rộng thanh bên").bottom() < all.top());
+    let commands:Vec<_>=std::iter::from_fn(|| h._commands.try_recv().ok()).collect();
+    assert_eq!(commands.iter().filter(|c| matches!(c,UiCommand::UpdateSettings(s) if s.compact_navigation)).count(),1);
+    assert!(!commands.iter().any(|c| matches!(c,UiCommand::SendMessage{..})));
+    h.click(widget(&h,"Thư mục: Gia đình").center());
+    h.settle();
+    assert_eq!(h.state.selected_label_ids,["2"]);
+    assert!(list_has(&h,"Chat 01"));
+    assert!(!list_has(&h,"Chat 00"));
+    h.preview.as_ref().unwrap().save("navigation-merged-dark",h.screen_size);
+    h.click(widget(&h,"Mở rộng thanh bên").center());
+    h.settle();
+    assert!(!h.state.settings.compact_navigation);
+    assert!((h.panel.left()-original_left).abs()<2.0);
+    widget(&h,"Tin nhắn");
+    widget(&h,"Quản lý thư mục");
+    assert_eq!(h.state.selected_label_ids,["2"]);
+    assert_eq!(h.state.selected_thread,selected);
+    assert_eq!(h.state.active_draft().unwrap().text,"Preserve folder draft");
+    h.preview.as_ref().unwrap().save("navigation-expanded-dark",h.screen_size);
+}
+
+#[test]
+fn folded_navigation_keeps_reordering_and_short_scaled_folder_scroll() {
+    let mut h=folder_ui();
+    h.state.settings.compact_navigation=true;
+    h.settle();
+    let source=widget(&h,"Thư mục: Công việc");
+    let target=widget(&h,"Thư mục: Gia đình");
+    h.clear_commands();
+    h.drag_row(source.center(),pos2(target.center().x,target.bottom()-3.0));
+    assert_eq!(folder_order(&h),["2","1","3"]);
+    assert!(std::iter::from_fn(||h._commands.try_recv().ok()).any(|c|matches!(c,UiCommand::ReorderConversationLabelsV2(_))));
+    h.screen_size=vec2(760.0,420.0);
+    theme::apply_theme_with_scale(&h.ctx,theme::ThemeMode::Light,1.5);
+    h.state.theme=theme::ThemeMode::Light;
+    h.frame(vec![Event::PointerMoved(pos2(750.0,410.0))]);
+    h.settle();
+    let expand=widget(&h,"Mở rộng thanh bên");
+    assert!(expand.top()>=0.0 && expand.bottom()<h.screen_size.y);
+    h.preview.as_ref().unwrap().save("navigation-merged-short-scaled",h.screen_size);
+    let scroll_point=widget(&h,"Thư mục: Gia đình").center();
+    h.frame(vec![Event::PointerMoved(scroll_point),Event::MouseWheel {
+        unit:egui::MouseWheelUnit::Point,delta:vec2(0.0,-1000.0),modifiers:Modifiers::NONE,
+        phase:egui::TouchPhase::Move,source:egui::MouseWheelSource::Wheel,
+    }]);
+    h.settle();
+    let last=widget(&h,"Thư mục: Dự án có tên rất dài để kiểm tra");
+    assert!(last.bottom()<h.screen_size.y);
+    h.click(last.center());
+    h.settle();
+    assert_eq!(h.state.selected_label_ids,["3"]);
+    h.click(widget(&h,"Mở rộng thanh bên").center());
+    h.settle();
+    assert!(!h.state.settings.compact_navigation);
+    assert_eq!(h.state.active_draft().unwrap().text,"Preserve folder draft");
+}
+
+#[test]
+fn folded_navigation_expands_from_the_keyboard() {
+    let mut h = folder_ui();
+    h.state.settings.compact_navigation = true;
+    h.settle();
+    h.click(widget(&h,"Tất cả thư mục").center());
+    h.settle();
+    for pressed in [true,false] {
+        h.frame(vec![Event::Key {
+            key:egui::Key::Tab, physical_key:None, pressed, repeat:false,
+            modifiers:Modifiers { shift:true, ..Modifiers::NONE },
+        }]);
+    }
+    h.settle();
+    key(&mut h,egui::Key::Enter);
+    assert!(!h.state.settings.compact_navigation);
+    assert_eq!(h.state.active_draft().unwrap().text,"Preserve folder draft");
+}
+
 fn list_has(h: &Harness, name: &str) -> bool {
     h.text
         .iter()

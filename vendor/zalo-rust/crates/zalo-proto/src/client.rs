@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -23,6 +24,7 @@ const COMPLETED_UPLOAD_TTL: Duration = Duration::from_secs(120);
 /// Authenticated Zalo client owning HTTP session state, cookies, service endpoints, and WS helpers.
 #[derive(Clone)]
 pub struct ZaloClient {
+    pub(crate) receipt_preferences: Arc<AtomicU8>,
     pub(crate) session: Arc<ZaloSession>,
     pub(crate) http: ZaloHttp,
     pub(crate) upload_callbacks: UploadCallbacksMap,
@@ -41,6 +43,24 @@ impl std::fmt::Debug for ZaloClient {
 }
 
 impl ZaloClient {
+    /// Local receipt preferences are shared by all background clones of this session.
+    /// WebSocket transport acknowledgements are intentionally unaffected.
+    pub fn set_receipt_preferences(&self, delivered: bool, seen: bool) {
+        self.receipt_preferences.store(u8::from(delivered) | (u8::from(seen) << 1), Ordering::Release);
+    }
+
+    pub fn sends_delivered_receipts(&self) -> bool {
+        self.receipt_preferences.load(Ordering::Acquire) & 1 != 0
+    }
+
+    pub fn sends_seen_receipts(&self) -> bool {
+        self.receipt_preferences.load(Ordering::Acquire) & 2 != 0
+    }
+
+    /// Keep old background clones aligned when proxy/reconnect replaces the HTTP client.
+    pub fn inherit_receipt_preferences(&mut self, previous: &Self) {
+        self.receipt_preferences = Arc::clone(&previous.receipt_preferences);
+    }
     /// Restores a [`ZaloClient`] from a completed [`ZaloSession`] (e.g. from QR login).
     pub fn from_session(session: ZaloSession) -> Result<Self> {
         Self::from_session_with_proxy(session, None)
@@ -67,6 +87,7 @@ impl ZaloClient {
             .zfamily_viewer_keys()
             .or_else(|| session.server_info.zfamily_viewer_keys());
         Ok(Self {
+            receipt_preferences: Arc::new(AtomicU8::new(3)),
             session: Arc::new(session),
             http,
             upload_callbacks: Arc::new(Mutex::new(HashMap::new())),
@@ -651,6 +672,39 @@ mod tests {
     use crate::auth::ZaloSession;
     use crate::models::{LoginInfo, ServerInfo};
     use crate::version::ApiVersionInfo;
+
+    #[tokio::test]
+    async fn receipt_privacy_blocks_normal_and_e2ee_endpoints_and_survives_client_replacement() {
+        let session = || ZaloSession {
+            uid: "synthetic-user".into(), imei: "test-imei".into(), secret_key: "test-key".into(),
+            language: "vi".into(), user_agent: "test".into(), api_version: ApiVersionInfo::default(),
+            computer_name: String::new(), cookies: vec![], login_info: LoginInfo::default(),
+            server_info: ServerInfo::default(), zpw_chts_new: vec![], zpw_ctrs_new: vec![],
+        };
+        let client = ZaloClient::from_session(session()).unwrap();
+        let background = client.clone();
+        assert!(client.sends_seen_receipts() && client.sends_delivered_receipts());
+        client.set_receipt_preferences(false, false);
+        assert!(!background.sends_seen_receipts() && !background.sends_delivered_receipts());
+        background.send_seen_event(&[], crate::models::ThreadType::User).await.unwrap();
+        background.send_delivered_event(true, &[], crate::models::ThreadType::Group).await.unwrap();
+        for result in [
+            background.send_e2ee_delivered(true, &[]).await,
+            background.send_e2ee_seen("peer", &[]).await,
+            background.send_e2ee_group_delivered(&[]).await,
+            background.send_e2ee_group_seen(&[]).await,
+        ] { assert_eq!(result.unwrap()["suppressed"], true); }
+        let mut replacement = ZaloClient::from_session(session()).unwrap();
+        replacement.inherit_receipt_preferences(&client);
+        replacement.set_receipt_preferences(true, false);
+        assert!(background.sends_delivered_receipts());
+        assert!(!background.sends_seen_receipts());
+        // Re-enabling reaches normal validation, rather than the suppression shortcut.
+        assert!(background.send_delivered_event(false, &[], crate::models::ThreadType::User).await.is_err());
+        client.set_receipt_preferences(true, true);
+        assert!(replacement.sends_seen_receipts());
+        assert!(background.send_seen_event(&[], crate::models::ThreadType::User).await.is_err());
+    }
 
     #[test]
     fn register_upload_waiter_consumes_early_completed_upload() {

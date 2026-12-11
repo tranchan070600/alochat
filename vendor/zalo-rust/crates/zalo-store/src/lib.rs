@@ -8,7 +8,7 @@ pub mod session;
 pub mod zalo_pc_archive;
 
 pub use db::{
-    BackupImportStats, DbBoardItem, DbConversation, DbE2eeIdentity, DbE2eeKeyRecord,
+    BackupImportStats, DbBoardItem, DbConversation, DbThreadActivity, DbE2eeIdentity, DbE2eeKeyRecord,
     DbE2eeMetadata, DbGroup, DbGroupMember, DbMediaStoreItem, DbMessage, DbQuickMessage, DbQuote,
     DbReaction, DbScheduledMessage, DbStickerCache, DbTodoComment, DbUser, DbZCloudItem,
     MessageSearchFilter, StoredE2eeGroupMetadata, StoredE2eeSenderKey, ZaloDb, delivery_state,

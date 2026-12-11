@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
 [dependencies]
 aes-gcm = "0.10"
 anyhow = "1.0"
@@ -20,13 +24,13 @@ thiserror = "2.0"
 tokio = { version = "1.54", features = ["fs", "io-util", "sync", "time"] }
 tracing = "0.1"
 zalo-proto = { path = "../zalo-proto" }
+zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Memory", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
-zeroize = "1"
 
 [dev-dependencies]
 rusqlite = { version = "0.41", features = ["hooks"] }

@@ -2502,6 +2502,7 @@ impl ZaloClient {
         messages: &[ReceiptMessageParam],
         thread_type: ThreadType,
     ) -> Result<StatusResponse> {
+        if !self.sends_seen_receipts() { return Ok(StatusResponse::default()); }
         if messages.is_empty() || messages.len() > MAX_MESSAGES_PER_SEND {
             return Err(ZaloError::InvalidArgument(format!(
                 "messages must contain between 1 and {MAX_MESSAGES_PER_SEND} items"
@@ -2576,6 +2577,8 @@ impl ZaloClient {
         messages: &[ReceiptMessageParam],
         thread_type: ThreadType,
     ) -> Result<StatusResponse> {
+        if !self.sends_delivered_receipts() { return Ok(StatusResponse::default()); }
+        let is_seen = is_seen && self.sends_seen_receipts();
         if messages.is_empty() || messages.len() > MAX_MESSAGES_PER_SEND {
             return Err(ZaloError::InvalidArgument(format!(
                 "messages must contain between 1 and {MAX_MESSAGES_PER_SEND} items"
