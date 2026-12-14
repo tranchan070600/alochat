@@ -1595,16 +1595,82 @@ pub struct SpellCheckState {
     pub spans: Vec<SpellErrorSpan>,
 }
 
+pub type StickerPackRow = (i64, String, String);
+
+#[derive(Debug, Clone)]
+pub struct StickerStoreRows {
+    pub personal: bool,
+    pub query: String,
+    pub language: String,
+    pub rows: Arc<[StickerPackRow]>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct StickerPickerState {
     pub open: bool,
     pub search_query: String,
-    pub categories: Vec<StickerCategory>,
+    pub categories: Arc<[StickerCategory]>,
     pub selected_category: i64,
-    pub category_stickers: Vec<StickerDetail>,
-    pub pack_stickers_cache: HashMap<i64, Vec<StickerDetail>>,
+    pub pack_stickers_cache: HashMap<i64, Arc<[StickerDetail]>>,
+    pub pending_packs: HashSet<i64>,
+    pub pending_searches: HashSet<String>,
+    pub search_due_ms: Option<i64>,
     pub search_results: Vec<StickerDetail>,
-    pub loading: bool,
+    pub recommended_packs: Vec<StickerPackRow>,
+    pub store_rows: Option<StickerStoreRows>,
+}
+
+impl StickerPickerState {
+    pub fn select_pack(&mut self, id: i64) {
+        self.selected_category = id;
+        self.search_query.clear();
+        self.search_results.clear();
+        self.search_due_ms = None;
+        // An explicit click retries a previously empty or failed pack.
+        if self.pack_stickers_cache.get(&id).is_some_and(|pack| pack.is_empty()) {
+            self.pack_stickers_cache.remove(&id);
+        }
+    }
+
+    pub fn request_pack(&mut self, id: i64) -> Option<UiCommand> {
+        if id > 0 && !self.pack_stickers_cache.contains_key(&id) && self.pending_packs.insert(id) {
+            Some(UiCommand::LoadStickerCategory(id))
+        } else {
+            None
+        }
+    }
+
+    pub fn finish_pack(&mut self, id: i64, stickers: Vec<StickerDetail>) {
+        self.pending_packs.remove(&id);
+        self.pack_stickers_cache.insert(id, stickers.into());
+    }
+
+    pub fn request_search(&mut self) -> Option<UiCommand> {
+        self.search_due_ms = None;
+        let query = self.search_query.trim();
+        if !query.is_empty() && self.pending_searches.insert(query.to_owned()) {
+            Some(UiCommand::SearchStickers(query.to_owned()))
+        } else {
+            None
+        }
+    }
+
+    pub fn finish_search(&mut self, query: &str, stickers: Vec<StickerDetail>) {
+        self.pending_searches.remove(query);
+        if self.search_query.trim() == query {
+            self.search_results = stickers;
+            self.search_due_ms = None;
+        }
+    }
+
+    pub fn loading(&self) -> bool {
+        let query = self.search_query.trim();
+        if query.is_empty() {
+            self.pending_packs.contains(&self.selected_category)
+        } else {
+            self.search_due_ms.is_some() || self.pending_searches.contains(query)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1929,7 +1995,6 @@ pub struct AppState {
     pub gif_has_more: bool,
     pub gif_next_offset: u32,
     pub favorite_stickers: Vec<StickerDetail>,
-    pub recommended_stickers_json: Option<serde_json::Value>,
     pub avatar_history: Vec<AvatarHistoryItem>,
     pub avatar_history_next_id: Option<String>,
     pub avatar_history_has_more: bool,
@@ -2214,7 +2279,6 @@ impl AppState {
             gif_has_more: false,
             gif_next_offset: 0,
             favorite_stickers: Vec::new(),
-            recommended_stickers_json: None,
             avatar_history: Vec::new(),
             avatar_history_next_id: None,
             avatar_history_has_more: false,
@@ -2849,7 +2913,8 @@ impl AppState {
             .or_else(|| self.recent_stickers.iter().find(|s| s.id == sticker_id))
             .or_else(|| {
                 self.sticker_picker
-                    .category_stickers
+                    .pack_stickers_cache
+                    .get(&self.sticker_picker.selected_category)?
                     .iter()
                     .find(|s| s.id == sticker_id)
             })
@@ -2950,6 +3015,16 @@ impl AppState {
             self.parsed_attachment_cache
                 .retain(|_, (tid, _)| tid != thread_id);
         }
+    }
+
+    pub fn replace_thread_page(&mut self, key: &str, thread_id: &str, messages: Vec<DbMessage>) {
+        self.sync_failed_send_ids_for_thread(&messages);
+        if self.messages_by_thread.get(key) == Some(&messages) {
+            return;
+        }
+        self.invalidate_thread_attachment_cache(thread_id);
+        self.messages_by_thread.insert(key.to_owned(), messages);
+        self.bump_thread_messages_version(key);
     }
 
     /// Bumps the monotonic version counter for `thread_map_key` so UI snapshot
@@ -3317,7 +3392,6 @@ impl AppState {
         self.gif_has_more = false;
         self.gif_next_offset = 0;
         self.favorite_stickers.clear();
-        self.recommended_stickers_json = None;
         self.avatar_history.clear();
         self.avatar_history_next_id = None;
         self.avatar_history_has_more = false;
@@ -3948,7 +4022,6 @@ pub enum UiCommand {
     },
     OpenFileFromPath(PathBuf),
     LoadStickerStore,
-    LoadStickerCategoryData(i64),
     ToggleFavoriteSticker(StickerDetail),
     LoadMoreGifTrending,
     SearchGifWithOffset {
@@ -4574,8 +4647,8 @@ pub enum AppEvent {
         error: Option<String>,
     },
     StickerCategoriesLoaded(Vec<StickerCategory>),
-    StickersLoaded {
-        is_search: bool,
+    StickerSearchLoaded {
+        query: String,
         stickers: Vec<StickerDetail>,
         fallback_basics: Vec<StickerBasic>,
     },
@@ -8844,6 +8917,20 @@ mod tests {
         assert!(!Arc::ptr_eq(&a1, &a1_after));
         assert!(Arc::ptr_eq(&a2, &a2_after));
 
+        // Reopening the same page keeps parsed media, but even a reaction-only change must render.
+        st.replace_thread_page("user:u1", "u1", vec![msg_u1.clone()]);
+        let parsed = st.cached_parsed_attachment(&msg_u1);
+        let version = st.messages_version_by_thread["user:u1"];
+        st.replace_thread_page("user:u2", "u2", vec![msg_u2.clone()]);
+        st.replace_thread_page("user:u1", "u1", vec![msg_u1.clone()]);
+        assert_eq!(st.messages_version_by_thread["user:u1"], version);
+        assert!(Arc::ptr_eq(&parsed, &st.cached_parsed_attachment(&msg_u1)));
+        let mut updated = msg_u1.clone();
+        updated.reactions.push(DbReaction::default());
+        st.replace_thread_page("user:u1", "u1", vec![updated]);
+        assert_eq!(st.messages_version_by_thread["user:u1"], version + 1);
+
+        let mut st = AppState::new(ThemeMode::Light);
         // Thread LRU cache eviction must bound inactive threads while keeping active + popouts.
         for i in 0..8 {
             let k = format!("user:t{i}");

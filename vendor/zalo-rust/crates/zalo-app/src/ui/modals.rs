@@ -6,7 +6,7 @@ mod contact_activity;
 mod removed_archive;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -15616,7 +15616,7 @@ fn parse_hhmm_minutes(raw: &str) -> Option<i64> {
     trimmed.parse::<i64>().ok().filter(|v| *v >= 0)
 }
 
-fn parse_recommended_sticker_cates(val: &serde_json::Value) -> Vec<(i64, String, String)> {
+pub(crate) fn parse_recommended_sticker_cates(val: &serde_json::Value) -> Vec<crate::state::StickerPackRow> {
     let arr_opt = val
         .as_array()
         .or_else(|| val.get("data").and_then(|v| v.as_array()))
@@ -17709,6 +17709,79 @@ fn current_animated_or_static_tex(
     state.textures.get(key).cloned()
 }
 
+fn sticker_store_rows(
+    state: &mut AppState,
+    personal: bool,
+    lang: &str,
+) -> Arc<[crate::state::StickerPackRow]> {
+    let picker = &mut state.sticker_picker;
+    let query = state.sticker_store_search.trim();
+    if let Some(cached) = &picker.store_rows
+        && cached.personal == personal && cached.query == query && cached.language == lang
+    {
+        return Arc::clone(&cached.rows);
+    }
+    let categories: HashMap<_, _> = picker.categories.iter().map(|cat| (cat.id, cat)).collect();
+    let folded = fold_vietnamese(query);
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    let mut add = |id: i64, fallback_name: &str, fallback_icon: &str| {
+        if id <= 0 || !seen.insert(id) {
+            return;
+        }
+        let cat = categories.get(&id);
+        let name = cat.map(|c| c.name.trim()).filter(|s| !s.is_empty()).unwrap_or(fallback_name);
+        let label = if name.is_empty() {
+            format!("{} #{id}", tr(lang, "Bộ nhãn dán"))
+        } else {
+            name.to_owned()
+        };
+        if !folded.is_empty() && !fold_vietnamese(&label).contains(&folded)
+            && !id.to_string().contains(&folded)
+        {
+            return;
+        }
+        let icon = cat.map(|c| c.icon_url.as_str()).filter(|s| !s.is_empty()).unwrap_or(fallback_icon);
+        rows.push((id, label, icon.to_owned()));
+    };
+    if personal {
+        for &id in &state.personal_sticker_cates {
+            add(id, "", "");
+        }
+    } else {
+        for (id, name, icon) in &picker.recommended_packs {
+            add(*id, name, icon);
+        }
+        for cat in picker.categories.iter() {
+            add(cat.id, "", "");
+        }
+    }
+    let rows = Arc::from(rows);
+    picker.store_rows = Some(crate::state::StickerStoreRows {
+        personal,
+        query: query.to_owned(),
+        language: lang.to_owned(),
+        rows: Arc::clone(&rows),
+    });
+    rows
+}
+
+fn store_sticker_texture(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    state: &mut AppState,
+    runtime: &RuntimeHandle,
+    sticker: &zalo_proto::models::StickerDetail,
+    now_ms: i64,
+) -> Option<egui::TextureHandle> {
+    if !ui.is_rect_visible(response.rect) {
+        return None;
+    }
+    let url = crate::state::best_sticker_detail_url(sticker);
+    let key = avatar::image_key_for_url("stk_thumb", url);
+    super::chat_view::sticker_preview_texture(response, state, runtime, &key, url, now_ms)
+}
+
 fn draw_sticker_store_modal(
     ui: &mut egui::Ui,
     state: &mut AppState,
@@ -17808,7 +17881,7 @@ fn draw_sticker_store_modal(
         }
 
         ScrollArea::vertical()
-            .id_salt("modal_sticker_store_body")
+            .id_salt(("modal_sticker_store_body", active_tab))
             .max_height((max_body_h - 48.0).clamp(180.0, 430.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -17821,10 +17894,14 @@ fn draw_sticker_store_modal(
                                 .color(pal.text_muted),
                         );
                     } else {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                            for st in favs {
-                                ui.push_id(("fav_sticker", st.id), |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+                        let gap = ui.spacing().item_spacing.x;
+                        let min_card = 96.0 * theme::current_font_scale().max(1.0);
+                        let columns = ((ui.available_width() + gap) / (min_card + gap))
+                            .floor().max(1.0) as usize;
+                        ui.columns(columns, |cells| {
+                            for (index, st) in favs.into_iter().enumerate() {
+                                cells[index % columns].push_id(("fav_sticker", st.id), |ui| {
                                     Frame::new()
                                         .fill(pal.input_bg)
                                         .corner_radius(CornerRadius::same(8))
@@ -17832,24 +17909,12 @@ fn draw_sticker_store_modal(
                                         .stroke(Stroke::new(1.0, pal.border))
                                         .show(ui, |ui| {
                                             ui.vertical_centered(|ui| {
-                                                let url = if !st.sticker_url.is_empty() {
-                                                    st.sticker_url.as_str()
-                                                } else {
-                                                    st.sticker_sprite_url.as_str()
-                                                };
-                                                let key = avatar::image_key_for_url("sticker", url);
-                                                let _ = avatar::ensure_image_texture(
-                                                    state, runtime, &key, url,
-                                                );
-                                                let (r, _) = ui.allocate_exact_size(
+                                                let (r, response) = ui.allocate_exact_size(
                                                     Vec2::splat(64.0),
                                                     Sense::hover(),
                                                 );
-                                                if let Some(tex) = current_animated_or_static_tex(
-                                                    ui.ctx(),
-                                                    state,
-                                                    &key,
-                                                    now_ms,
+                                                if let Some(tex) = store_sticker_texture(
+                                                    ui, &response, state, runtime, &st, now_ms,
                                                 ) {
                                                     egui::Image::new(&tex)
                                                         .fit_to_exact_size(Vec2::splat(64.0))
@@ -17864,13 +17929,12 @@ fn draw_sticker_store_modal(
                                                     );
                                                 }
                                                 if ui
-                                                    .small_button(tr(&lang, "Bỏ thích"))
+                                                    .add(Button::new(tr(&lang, "Bỏ thích")).small()
+                                                        .wrap_mode(egui::TextWrapMode::Extend))
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
                                                 {
-                                                    runtime.send(UiCommand::ToggleFavoriteSticker(
-                                                        st.clone(),
-                                                    ));
+                                                    runtime.send(UiCommand::ToggleFavoriteSticker(st));
                                                 }
                                             });
                                         });
@@ -17881,67 +17945,11 @@ fn draw_sticker_store_modal(
                     return;
                 }
 
-                let mut packs: Vec<(i64, String, String)> = Vec::new();
-                let mut seen_ids = HashSet::new();
-                if active_tab == 0 {
-                    if let Some(rec) = state.recommended_stickers_json.as_ref() {
-                        for (id, name, icon) in parse_recommended_sticker_cates(rec) {
-                            if seen_ids.insert(id) {
-                                let cat_match =
-                                    state.sticker_picker.categories.iter().find(|c| c.id == id);
-                                let final_name = cat_match
-                                    .map(|c| c.name.trim())
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_string)
-                                    .unwrap_or(name);
-                                let final_icon = cat_match
-                                    .map(|c| c.icon_url.as_str())
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_string)
-                                    .unwrap_or(icon);
-                                packs.push((id, final_name, final_icon));
-                            }
-                        }
-                    }
-                    for cat in &state.sticker_picker.categories {
-                        if cat.id > 0 && seen_ids.insert(cat.id) {
-                            let label = if cat.name.trim().is_empty() {
-                                format!("{} #{}", tr(&lang, "Bộ nhãn dán"), cat.id)
-                            } else {
-                                cat.name.clone()
-                            };
-                            packs.push((cat.id, label, cat.icon_url.clone()));
-                        }
-                    }
-                } else {
-                    for &cid in &state.personal_sticker_cates {
-                        if cid > 0 && seen_ids.insert(cid) {
-                            let cat_match =
-                                state.sticker_picker.categories.iter().find(|c| c.id == cid);
-                            let name = cat_match
-                                .map(|c| c.name.trim())
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string)
-                                .unwrap_or_else(|| format!("{} #{cid}", tr(&lang, "Bộ nhãn dán")));
-                            let icon = cat_match
-                                .map(|c| c.icon_url.clone())
-                                .unwrap_or_default();
-                            packs.push((cid, name, icon));
-                        }
-                    }
-                }
-
-                let query_folded = fold_vietnamese(state.sticker_store_search.trim());
-                if !query_folded.is_empty() {
-                    packs.retain(|(cid, name, _)| {
-                        fold_vietnamese(name).contains(&query_folded)
-                            || cid.to_string().contains(&query_folded)
-                    });
-                }
+                let packs = sticker_store_rows(state, active_tab == 1, &lang);
 
                 if packs.is_empty() {
                     ui.label(
-                        RichText::new(if !query_folded.is_empty() {
+                        RichText::new(if !state.sticker_store_search.trim().is_empty() {
                             tr(&lang, "Không tìm thấy bộ nhãn dán phù hợp.")
                         } else if active_tab == 1 {
                             tr(&lang, "Bạn chưa thêm gói nhãn dán nào.")
@@ -17954,7 +17962,17 @@ fn draw_sticker_store_modal(
                     return;
                 }
 
-                for (cate_id, name, icon_url) in packs {
+                // Closed cards have a 36-point icon and 11 points of frame on each side.
+                // Keep their layout space while skipping all offscreen widgets and images.
+                let card_height = 36.0_f32.max(ui.spacing().interact_size.y) + 22.0;
+                for &(cate_id, ref name, ref icon_url) in packs.iter() {
+                    let size = Vec2::new(ui.available_width(), card_height);
+                    let card_rect = Rect::from_min_size(ui.next_widget_position(), size);
+                    if preview_cate != Some(cate_id) && !ui.is_rect_visible(card_rect) {
+                        ui.allocate_space(size);
+                        ui.add_space(6.0);
+                        continue;
+                    }
                     let is_owned = state.personal_sticker_cates.contains(&cate_id);
                     ui.push_id(("sticker_pack", cate_id), |ui| {
                         Frame::new()
@@ -17967,19 +17985,14 @@ fn draw_sticker_store_modal(
                                 ui.horizontal(|ui| {
                                     let (ic_r, _) =
                                         ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                                    if !icon_url.is_empty() {
+                                    if !icon_url.is_empty() && ui.is_rect_visible(ic_r) {
                                         let key =
-                                            avatar::image_key_for_url("sticker_cat", &icon_url);
+                                            avatar::image_key_for_url("stk_cat", icon_url);
                                         let _ = avatar::ensure_image_texture(
-                                            state, runtime, &key, &icon_url,
+                                            state, runtime, &key, icon_url,
                                         );
-                                        if let Some(tex) = current_animated_or_static_tex(
-                                            ui.ctx(),
-                                            state,
-                                            &key,
-                                            now_ms,
-                                        ) {
-                                            egui::Image::new(&tex)
+                                        if let Some(tex) = state.textures.get(&key) {
+                                            egui::Image::new(tex)
                                                 .fit_to_exact_size(Vec2::splat(36.0))
                                                 .paint_at(ui, ic_r);
                                         } else {
@@ -18001,7 +18014,7 @@ fn draw_sticker_store_modal(
                                         );
                                     }
                                     ui.add_space(8.0);
-                                    ui.label(theme::semibold(&name, 13.5, pal.text_primary));
+                                    ui.label(theme::semibold(name, 13.5, pal.text_primary));
                                     allocate_right_row(ui, 30.0, |ui| {
                                         let btn_lbl = if is_owned {
                                             tr(&lang, "Đã thêm")
@@ -18047,14 +18060,13 @@ fn draw_sticker_store_modal(
                                                 preview_cate = None;
                                             } else {
                                                 preview_cate = Some(cate_id);
-                                                if !state
-                                                    .sticker_picker
-                                                    .pack_stickers_cache
-                                                    .contains_key(&cate_id)
+                                                if state.sticker_picker.pack_stickers_cache
+                                                    .get(&cate_id).is_some_and(|pack| pack.is_empty())
                                                 {
-                                                    runtime.send(
-                                                        UiCommand::LoadStickerCategoryData(cate_id),
-                                                    );
+                                                    state.sticker_picker.pack_stickers_cache.remove(&cate_id);
+                                                }
+                                                if let Some(cmd) = state.sticker_picker.request_pack(cate_id) {
+                                                    runtime.send(cmd);
                                                 }
                                             }
                                         }
@@ -18063,26 +18075,9 @@ fn draw_sticker_store_modal(
 
                                 if preview_cate == Some(cate_id) {
                                     ui.add_space(8.0);
-                                    let cached_pack =
-                                        state.sticker_picker.pack_stickers_cache.get(&cate_id);
-                                    let cache_loaded = cached_pack.is_some();
-                                    let items: Vec<zalo_proto::models::StickerDetail> =
-                                        if let Some(pack_items) = cached_pack {
-                                            pack_items.clone()
-                                        } else {
-                                            state
-                                                .sticker_picker
-                                                .category_stickers
-                                                .iter()
-                                                .filter(|s| {
-                                                    s.cate_id == cate_id
-                                                        || state.sticker_picker.selected_category
-                                                            == cate_id
-                                                })
-                                                .cloned()
-                                                .collect()
-                                        };
-                                    if items.is_empty() && !cache_loaded {
+                                    let items = state.sticker_picker.pack_stickers_cache
+                                        .get(&cate_id).cloned().unwrap_or_default();
+                                    if state.sticker_picker.pending_packs.contains(&cate_id) {
                                         ui.horizontal(|ui| {
                                             ui.spinner();
                                             ui.label(
@@ -18106,29 +18101,17 @@ fn draw_sticker_store_modal(
                                     } else {
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                                            for st in items.into_iter().take(24) {
-                                                let url = if !st.sticker_url.is_empty() {
-                                                    st.sticker_url.as_str()
-                                                } else {
-                                                    st.sticker_sprite_url.as_str()
-                                                };
-                                                let key = avatar::image_key_for_url("sticker", url);
-                                                let _ = avatar::ensure_image_texture(
-                                                    state, runtime, &key, url,
-                                                );
-                                                let is_fav = state
-                                                    .favorite_stickers
-                                                    .iter()
-                                                    .any(|f| f.id == st.id);
+                                            for st in items.iter().take(24) {
                                                 let (r, st_resp) = ui.allocate_exact_size(
                                                     Vec2::splat(48.0),
                                                     Sense::click(),
                                                 );
-                                                if let Some(tex) = current_animated_or_static_tex(
-                                                    ui.ctx(),
-                                                    state,
-                                                    &key,
-                                                    now_ms,
+                                                if !ui.is_rect_visible(r) {
+                                                    continue;
+                                                }
+                                                let is_fav = state.favorite_stickers.iter().any(|f| f.id == st.id);
+                                                if let Some(tex) = store_sticker_texture(
+                                                    ui, &st_resp, state, runtime, st, now_ms,
                                                 ) {
                                                     egui::Image::new(&tex)
                                                         .fit_to_exact_size(Vec2::splat(48.0))
@@ -18159,7 +18142,7 @@ fn draw_sticker_store_modal(
                                                     .clicked()
                                                 {
                                                     runtime.send(UiCommand::ToggleFavoriteSticker(
-                                                        st,
+                                                        st.clone(),
                                                     ));
                                                 }
                                             }
@@ -18167,8 +18150,8 @@ fn draw_sticker_store_modal(
                                     }
                                 }
                             });
-                        ui.add_space(6.0);
                     });
+                    ui.add_space(6.0);
                 }
             });
 

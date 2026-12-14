@@ -271,6 +271,41 @@ fn message_menu_icons_and_rows_fit_dark_light_and_short_viewports() {
 }
 
 #[test]
+fn expanding_list_reflows_both_sides_of_narrow_history() {
+    let incoming = "Tin nhắn dài cần xuống dòng để đọc hết nội dung bên phải";
+    let outgoing = "Phản hồi cũng phải nằm trọn trong khung tin nhắn";
+    for group in [false, true] {
+        let mut h = Harness::with_messages(vec![]);
+        h.show_nav = true;
+        h.show_folders = true;
+        h.state.settings.compact_navigation = true;
+        h.screen_size = vec2(656.0, 740.0);
+        if group {
+            h.state.conversations[0].thread_type = thread_type::GROUP;
+            h.state.selected_thread = Some(ThreadKey::from_db("ui-test-0", thread_type::GROUP));
+        }
+        h.replace_messages(vec![
+            message(1, incoming, false, 1),
+            message(2, outgoing, true, 0),
+            message(3, "OK", true, 0),
+        ]);
+        h.drag_to(76.0);
+        let wide_height = h.menu_label(incoming).height();
+        h.drag_to(320.0);
+        assert!(h.screen_size.x - h.panel.right() < 280.0);
+        h.preview.as_ref().unwrap().save("history-expanded-list", h.screen_size);
+        for (text, sent) in [(incoming, false), (outgoing, true), ("OK", true)] {
+            let bubble = h.bubble_for(text, sent);
+            assert!(bubble.left() >= h.panel.right() && bubble.right() <= h.screen_size.x - 8.0,
+                "{text}: {bubble:?}, panel {:?}", h.panel);
+            assert!(bubble.expand(1.0).contains_rect(h.menu_label(text)));
+        }
+        assert!(h.menu_label(incoming).height() > wide_height);
+        assert!(h.bubble_for(incoming, false).contains_rect(h.reaction_rects()[0]));
+    }
+}
+
+#[test]
 fn reaction_footer_stays_inside_both_bubbles_and_keeps_toggle_and_details() {
     for (name, mode, size) in [
         (

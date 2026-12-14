@@ -913,10 +913,7 @@ impl ZaloApp {
                         }
                         self.state.bump_thread_messages_version(&key);
                     } else {
-                        self.state.sync_failed_send_ids_for_thread(&messages);
-                        self.state.invalidate_thread_attachment_cache(&thread.thread_id);
-                        self.state.messages_by_thread.insert(key.clone(), messages);
-                        self.state.bump_thread_messages_version(&key);
+                        self.state.replace_thread_page(&key, &thread.thread_id, messages);
                         self.state.thread_has_more.insert(key.clone(), has_more);
                         let keep_keys: Vec<String> = self
                             .state
@@ -934,7 +931,7 @@ impl ZaloApp {
                         if !evicted.is_empty() {
                             ctx.data_mut(|d| {
                                 for ek in &evicted {
-                                    d.remove_temp::<(u64, std::sync::Arc<Vec<zalo_store::DbMessage>>)>(
+                                    d.remove_temp::<std::sync::Arc<crate::ui::chat_view::ChatSnapshot>>(
                                         egui::Id::unique(("thread_msg_snapshot_cache", ek.as_str())),
                                     );
                                     for popout in [false, true] {
@@ -949,7 +946,9 @@ impl ZaloApp {
                             self.state.thread_has_newer_window.remove(&thread);
                             self.state.thread_viewing_history.remove(&thread);
                         }
-                        self.state.loading_history_thread = None;
+                        if self.state.loading_history_thread.as_ref() == Some(&key) {
+                            self.state.loading_history_thread = None;
+                        }
                         let has_unread_anchor = unread_anchor.is_some();
                         if let Some(anchor) = unread_anchor {
                             self.state.thread_unread_anchor.insert(thread.clone(), anchor);
@@ -1119,19 +1118,19 @@ impl ZaloApp {
                     }
                 }
                 AppEvent::StickerCategoriesLoaded(cats) => {
-                    self.state.sticker_picker.categories = cats;
+                    self.state.sticker_picker.categories = cats.into();
+                    self.state.sticker_picker.store_rows = None;
                     if self.state.sticker_picker.selected_category == 0
                         && let Some(first) = self.state.sticker_picker.categories.first()
                     {
                         self.state.sticker_picker.selected_category = first.id;
                     }
                 }
-                AppEvent::StickersLoaded {
-                    is_search,
+                AppEvent::StickerSearchLoaded {
+                    query,
                     stickers,
                     fallback_basics,
                 } => {
-                    self.state.sticker_picker.loading = false;
                     let items: Vec<zalo_proto::models::StickerDetail> = if !stickers.is_empty() {
                         stickers
                     } else {
@@ -1162,11 +1161,7 @@ impl ZaloApp {
                             }
                         }
                     }
-                    if is_search {
-                        self.state.sticker_picker.search_results = items;
-                    } else {
-                        self.state.sticker_picker.category_stickers = items;
-                    }
+                    self.state.sticker_picker.finish_search(&query, items);
                 }
                 AppEvent::StickerDetailResolved(st) => {
                     if st.id > 0 {
@@ -1949,6 +1944,7 @@ impl ZaloApp {
                 } => {
                     self.state.personal_sticker_version = version;
                     self.state.personal_sticker_cates = sticker_cates;
+                    self.state.sticker_picker.store_rows = None;
                 }
                 AppEvent::UserOnlineStatusUpdated {
                     uid,
@@ -2314,21 +2310,20 @@ impl ZaloApp {
                     self.state.favorite_stickers = items;
                 }
                 AppEvent::RecommendedStickersLoaded(val) => {
-                    self.state.recommended_stickers_json = Some(val);
+                    self.state.sticker_picker.recommended_packs =
+                        ui::modals::parse_recommended_sticker_cates(&val);
+                    self.state.sticker_picker.store_rows = None;
                 }
                 AppEvent::StickerCategoryDataLoaded { cate_id, stickers } => {
-                    self.state.sticker_picker.loading = false;
                     for st in &stickers {
                         self.state.failed_sticker_ids.remove(&st.id);
-                        self.state.sticker_details_cache.insert(st.id, st.clone());
+                        if st.id > 0 && !self.state.sticker_details_cache.get(&st.id)
+                            .is_some_and(|cur| cur.total_frames > 1 && st.total_frames <= 1)
+                        {
+                            self.state.sticker_details_cache.insert(st.id, st.clone());
+                        }
                     }
-                    self.state
-                        .sticker_picker
-                        .pack_stickers_cache
-                        .insert(cate_id, stickers.clone());
-                    if self.state.sticker_picker.selected_category == cate_id {
-                        self.state.sticker_picker.category_stickers = stickers;
-                    }
+                    self.state.sticker_picker.finish_pack(cate_id, stickers);
                 }
                 AppEvent::AvatarHistoryLoaded {
                     photos,

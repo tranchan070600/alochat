@@ -661,7 +661,7 @@ pub fn replace_zalo_emoticons(text: &str) -> String {
     out
 }
 
-fn choose_sprite_grid(img_w: u32, img_h: u32, total_frames: u32) -> Option<(u32, u32)> {
+pub(crate) fn choose_sprite_grid(img_w: u32, img_h: u32, total_frames: u32) -> Option<(u32, u32)> {
     let max_cols = total_frames.min(img_w);
     let mut best_exact: Option<(f64, u32, u32)> = None;
 

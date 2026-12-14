@@ -283,6 +283,23 @@ async fn superseded_selection_does_not_publish_a_page_or_scroll_request() {
     }
 }
 
+#[test]
+fn sticker_thumbnail_uses_only_the_first_sprite_and_separate_queue() {
+    let sheet = image::RgbaImage::from_fn(64, 32, |x, _| {
+        image::Rgba([if x < 32 { 255 } else { 0 }, 0, 0, 255])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    sheet.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let (w, h, rgba) = decode_sticker_thumbnail(png.get_ref(), Some((2, 100))).unwrap();
+    assert_eq!((w, h), (32, 32));
+    assert!(rgba.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+
+    let thumbs = image_load_semaphore("stk_thumb:one");
+    assert!(std::ptr::eq(thumbs, image_load_semaphore("stk_cat:two")));
+    assert!(!std::ptr::eq(thumbs, image_load_semaphore("stk:one")));
+    assert!(!std::ptr::eq(thumbs, image_load_semaphore("avt:two")));
+}
+
 #[tokio::test]
 async fn avatar_decodes_even_when_attachment_image_queue_is_full() {
     let server = Server::new(false).await;

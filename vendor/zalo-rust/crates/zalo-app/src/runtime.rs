@@ -21640,21 +21640,7 @@ async fn handle_authenticated_cmd(
             if !is_locked && let Ok(mut manual) = sess.manual_unread_threads.lock() {
                 manual.remove(&key);
             }
-            let prev_unread = conv_opt.map(|c| c.unread_count.max(0)).unwrap_or(0);
-            if !is_locked {
-                platform::clear_toast_notifications_for_group(&platform::thread_toast_group(
-                    key.db_type(),
-                    &key.thread_id,
-                ));
-                log_db_err(
-                    db.set_unread_count(&key.thread_id, key.db_type(), 0),
-                    "select conv reset unread",
-                );
-                log_db_err(
-                    db.clear_unread_mentions(&key.thread_id, key.db_type()),
-                    "select conv clear unread_mentions",
-                );
-            }
+            let prev_unread = conv_opt.as_ref().map_or(0, |c| c.unread_count.max(0));
 
             let is_cloud = is_cloud_thread(&sess.client, &key);
             let cursor_key = AppState::thread_map_key(&key.thread_id, key.thread_type);
@@ -21663,8 +21649,9 @@ async fn handle_authenticated_cmd(
                 .await
                 .insert(cursor_key.clone(), CHAT_PAGE_SIZE);
 
-            ensure_thread_conversation_exists(db, &key.thread_id, key.db_type());
-
+            if conv_opt.is_none() {
+                ensure_thread_conversation_exists(db, &key.thread_id, key.db_type());
+            }
             let (cached, initial_has_more) = load_thread_page_accurate(
                 db,
                 &sess.client,
@@ -21692,6 +21679,25 @@ async fn handle_authenticated_cmd(
                 scroll_to_bottom: unread_anchor.is_none(),
                 unread_anchor: unread_anchor.clone(),
             });
+            // Publish the local page before doing notification and read-state maintenance.
+            if !is_locked {
+                if conv_opt.as_ref().is_none_or(|c| c.unread_count != 0) {
+                    log_db_err(
+                        db.set_unread_count(&key.thread_id, key.db_type(), 0),
+                        "select conv reset unread",
+                    );
+                }
+                if conv_opt.as_ref().is_none_or(|c| c.unread_mentions != 0) {
+                    log_db_err(
+                        db.clear_unread_mentions(&key.thread_id, key.db_type()),
+                        "select conv clear unread_mentions",
+                    );
+                }
+                platform::clear_toast_notifications_for_group(&platform::thread_toast_group(
+                    key.db_type(),
+                    &key.thread_id,
+                ));
+            }
             resolve_missing_media_for_messages(
                 &cached,
                 MediaResolveDeps {
@@ -26180,13 +26186,26 @@ async fn handle_authenticated_cmd(
             let tx_clone = event_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let stickers = match client.get_sticker_category_detail(cate_id).await {
+                let mut stickers = match client.get_sticker_category_detail(cate_id).await {
                     Ok(s) => s,
                     Err(err) => {
                         tracing::warn!(cate_id, error = %err, "get_sticker_category_detail failed");
                         Vec::new()
                     }
                 };
+                if stickers.is_empty()
+                    && let Ok(raw) = client.get_sticker_category_data(cate_id).await
+                    && let Some(arr) = raw
+                        .get("stickers")
+                        .or_else(|| raw.get("items"))
+                        .unwrap_or(&raw)
+                        .as_array()
+                {
+                    stickers = arr
+                        .iter()
+                        .filter_map(|item| serde_json::from_value::<StickerDetail>(item.clone()).ok())
+                        .collect();
+                }
                 if !stickers.is_empty() {
                     let now = Utc::now().timestamp_millis();
                     let cache_items: Vec<DbStickerCache> = stickers
@@ -26198,11 +26217,7 @@ async fn handle_authenticated_cmd(
                         .collect();
                     log_db_err(db_clone.upsert_sticker_cache(&cache_items), "cache category stickers");
                 }
-                let _ = tx_clone.send(AppEvent::StickersLoaded {
-                    is_search: false,
-                    stickers,
-                    fallback_basics: Vec::new(),
-                });
+                let _ = tx_clone.send(AppEvent::StickerCategoryDataLoaded { cate_id, stickers });
                 ctx_clone.request_repaint();
             });
         }
@@ -26243,8 +26258,8 @@ async fn handle_authenticated_cmd(
                         }
                     }
                 };
-                let _ = tx_clone.send(AppEvent::StickersLoaded {
-                    is_search: true,
+                let _ = tx_clone.send(AppEvent::StickerSearchLoaded {
+                    query: keyword,
                     stickers: details,
                     fallback_basics: basics,
                 });
@@ -30959,36 +30974,6 @@ async fn handle_authenticated_cmd(
                 if let Ok(cats) = client.get_sticker_categories().await {
                     let _ = st_tx.send(AppEvent::StickerCategoriesLoaded(cats));
                 }
-                ctx_clone.request_repaint();
-            });
-        }
-        UiCommand::LoadStickerCategoryData(cate_id) => {
-            let client = sess.client.clone();
-            let sticker_meta_clone = Arc::clone(sticker_meta);
-            let tx_clone = event_tx.clone();
-            let ctx_clone = egui_ctx.clone();
-            tokio::spawn(async move {
-                let mut stickers = client
-                    .get_sticker_category_detail(cate_id)
-                    .await
-                    .unwrap_or_default();
-                if stickers.is_empty()
-                    && let Ok(raw) = client.get_sticker_category_data(cate_id).await
-                    && let Some(arr) = raw
-                        .get("stickers")
-                        .or_else(|| raw.get("items"))
-                        .or_else(|| raw.as_array().map(|_| &raw))
-                        .and_then(|v| v.as_array())
-                {
-                    stickers = arr
-                        .iter()
-                        .filter_map(|item| serde_json::from_value::<StickerDetail>(item.clone()).ok())
-                        .collect();
-                }
-                for st in &stickers {
-                    register_sticker_meta(&sticker_meta_clone, st);
-                }
-                let _ = tx_clone.send(AppEvent::StickerCategoryDataLoaded { cate_id, stickers });
                 ctx_clone.request_repaint();
             });
         }
@@ -38890,12 +38875,35 @@ type MediaRenewContext = (
     Option<E2eeService>,
 );
 
-#[allow(clippy::too_many_arguments)]
+fn is_sticker_thumbnail(key: &str) -> bool {
+    key.starts_with("stk_thumb:") || key.starts_with("stk_cat:")
+}
+
+fn decode_sticker_thumbnail(
+    bytes: &[u8],
+    sprite: Option<(u32, u32)>,
+) -> Option<(usize, usize, Vec<u8>)> {
+    let Some((frames, _)) = sprite.filter(|(count, _)| *count > 1) else {
+        return decode_rgba_image(bytes, 128);
+    };
+    let sheet = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (sheet.width(), sheet.height());
+    let (cols, rows) = crate::ui::emoticons::choose_sprite_grid(w, h, frames)?;
+    let mut first = sheet.crop_imm(0, 0, w / cols, h / rows);
+    if first.width().max(first.height()) > 128 {
+        first = first.thumbnail(128, 128);
+    }
+    Some((first.width() as usize, first.height() as usize, first.into_rgba8().into_raw()))
+}
+
 fn image_load_semaphore(key: &str) -> &'static tokio::sync::Semaphore {
     static AVATARS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    static STICKER_THUMBNAILS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     static ATTACHMENTS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     if key.starts_with("avt:") || key.starts_with("scan_avt:") {
         AVATARS.get_or_init(|| tokio::sync::Semaphore::new(4))
+    } else if is_sticker_thumbnail(key) {
+        STICKER_THUMBNAILS.get_or_init(|| tokio::sync::Semaphore::new(4))
     } else {
         ATTACHMENTS.get_or_init(|| tokio::sync::Semaphore::new(10))
     }
@@ -38935,6 +38943,15 @@ fn spawn_load_image(
             Ok(bytes) => {
                 let key_c = key.clone();
                 let ev = tokio::task::spawn_blocking(move || {
+                    if is_sticker_thumbnail(&key_c) {
+                        let (width, height, rgba) = decode_sticker_thumbnail(&bytes, sprite_info)?;
+                        return Some(AppEvent::ImageDecoded(LoadedImage {
+                            key: key_c,
+                            width,
+                            height,
+                            rgba,
+                        }));
+                    }
                     if let Some((total_frames, duration_ms)) = sprite_info
                         && total_frames > 1
                         && let Ok(img) = image::load_from_memory(&bytes)
